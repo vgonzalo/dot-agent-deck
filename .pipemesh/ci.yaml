@@ -1,0 +1,277 @@
+# yaml-language-server: $schema=https://pipemesh.io/api/meta/pipemesh-body.schema.json
+#
+# The Linux CI suite, ported from .github/workflows/ci.yml. One body serves
+# the `checks` workflow (every pull request) and the pipeline's `ci` job
+# (every commit on main, which replaces ci.yml's post-merge run).
+#
+# Where each ci.yml job went:
+#   fmt, clippy, build-release, test, release-lib, windows-cross-check,
+#   security, nix, devbox, desktop-web, desktop-browser, desktop-driver
+#     -> Pipemesh jobs below, on amd64 runners, in the ci_image toolchain image
+#   e2e-build, e2e, e2e-deterministic -> `e2e` (pipemesh-e2e.yml on Actions)
+#   cross-version -> `cross_version` (pipemesh-cross-version.yml on Actions)
+#   aarch64-crossbuild-check.yml -> `aarch64_crossbuild` (same file, dispatched)
+#   changes -> each job's checkout: decides when it runs again
+#   build -> this body's verdict (the `ci` job / the `checks` run)
+#   build-macos*, build-windows, notify-main-red -> stay in ci.yml
+#
+# Every job that runs in ci_image names a linux-amd64-* runner: the image
+# is amd64, like GitHub's ubuntu-latest that the old CI ran on.
+type: workflow
+stages:
+  - image
+  - rust
+  - desktop
+  - vm
+jobs:
+  # The toolchain image (.pipemesh/ci-image/Dockerfile). Rebuilt only when
+  # that directory changes; a PR that changes it builds its own copy.
+  ci_image:
+    job_type: build
+    stage: image
+    runner: linux-amd64-medium
+    checkout:
+      - .pipemesh/ci-image
+    script: echo "building the CI toolchain image from .pipemesh/ci-image"
+    produces:
+      ci_image:
+        type: oci
+        build: .pipemesh/ci-image
+
+  fmt:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-small
+    script: cargo fmt --check
+
+  clippy:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    cache: !include .pipemesh/cargo-cache.yaml
+    before_script: !include .pipemesh/rust-env.yaml
+    script: cargo clippy --workspace --all-targets --features e2e,e2e-live -- -D warnings
+
+  build_release:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    cache: !include .pipemesh/cargo-cache.yaml
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      cargo build --release
+      cargo xtask linkage-check
+
+  test:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    cache: !include .pipemesh/cargo-cache.yaml
+    env:
+      DAD_REQUIRE_GO_TASK: "1"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      (cd pi-extension && npm ci --ignore-scripts && npm run typecheck)
+      cargo nextest run --workspace
+      cargo test --locked --manifest-path vendor/crossterm/Cargo.toml --lib event::source::unix::mio::tests
+
+  release_lib:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    timeout_seconds: 2700
+    cache: !include .pipemesh/cargo-cache.yaml
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      scripts/test-release-lib.sh
+
+  windows_cross_check:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    cache: !include .pipemesh/cargo-cache.yaml
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      # The pinned toolchain's directory, read from rustup (the script's
+      # default names stable-*).
+      WINDOWS_CROSS_CHECK_TOOLCHAIN="$(rustup show home)/toolchains/$(rustup show active-toolchain | cut -d' ' -f1)"
+      export WINDOWS_CROSS_CHECK_TOOLCHAIN
+      echo "toolchain: $WINDOWS_CROSS_CHECK_TOOLCHAIN"
+      scripts/windows-cross-check.sh
+
+  # A task, not a build: `cargo audit` reads the RustSec advisory database,
+  # which changes without a commit here, so it must run on every revision.
+  security:
+    job_type: task
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    checkout: true
+    cache: !include .pipemesh/cargo-cache.yaml
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      cargo install cargo-audit --locked
+      cargo audit
+      scripts/audit-vendored-upstream.sh
+
+  nix:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    before_script: !include .pipemesh/nix-install.yaml
+    script: nix flake check -L --all-systems
+
+  devbox:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    before_script: !include .pipemesh/nix-install.yaml
+    script: |
+      scripts/check-pin-lockstep.sh
+      curl -fsSL --retry 5 https://get.jetify.com/devbox | bash -s -- -f
+      devbox run -- bash scripts/devbox-smoke.sh
+
+  # desktop/ alone, plus the shared fixtures its tests import
+  # (../../../tests/fixtures/*.json), so a Rust-only change reuses it.
+  desktop_web:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    checkout:
+      - desktop
+      - tests/fixtures
+    cache: !include .pipemesh/pnpm-cache.yaml
+    script: |
+      export npm_config_store_dir="$PWD/.pnpm-store"
+      cd desktop
+      pnpm install --frozen-lockfile
+      pnpm test
+      # tsc --noEmit + vite build: the type gate and the bundle gate.
+      pnpm build
+      # Issue #953: the driver seam must not leak into a normal bundle.
+      ! grep -rl __dadDriver dist/
+
+  # Issues #823/#836: the production bundle in real engines (Chromium and
+  # WebKit). Advisory in ci.yml's branch protection; here it is part of the
+  # verdict.
+  desktop_browser:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    timeout_seconds: 2700
+    checkout:
+      - desktop
+      - tests/fixtures
+    cache: !include .pipemesh/pnpm-cache.yaml
+    script: |
+      export npm_config_store_dir="$PWD/.pnpm-store"
+      cd desktop
+      pnpm install --frozen-lockfile
+      # Browser revisions are pinned by the lockfile's @playwright/test;
+      # --with-deps apt-installs WebKit's GTK4/GStreamer runtime.
+      pnpm exec playwright install --with-deps chromium webkit
+      pnpm test:browser:types
+      pnpm test:browser
+
+  # Issue #953: the Tauri app driven through WebKitWebDriver under Xvfb.
+  desktop_driver:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    timeout_seconds: 2700
+    cache: !include .pipemesh/cargo-cache.yaml
+    env:
+      TAURI_DRIVER_VERSION: 2.0.6
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export npm_config_store_dir="$PWD/.pnpm-store"
+      cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"
+      cargo build --locked --bin dot-agent-deck
+      cd desktop
+      pnpm install --frozen-lockfile
+      pnpm test:driver:types
+      VITE_DAD_DRIVER_SEAM=1 pnpm tauri build --debug --no-bundle
+      DAD_DRIVER_NATIVE_DRIVER=/usr/bin/WebKitWebDriver \
+        xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96" pnpm test:driver
+
+  # The e2e tier needs a VM (an ext4 `/` for the composer probe's export
+  # rule), so it stays on GitHub's runners: Pipemesh dispatches the workflow
+  # for this revision and waits. Its checkout is read from the workflow
+  # (the whole repository).
+  e2e:
+    job_type: build
+    stage: vm
+    github_actions: pipemesh-e2e.yml
+
+  # Needs a VM (bubblewrap + a host sysctl). Runs only when a file the
+  # binary is built from changed: the list scripts/ci-changes.sh calls
+  # `binary`. Pipemesh can't enforce an Actions checkout; this list is the
+  # trigger, not the workspace.
+  cross_version:
+    job_type: build
+    stage: vm
+    checkout:
+      - src
+      - build.rs
+      - build_version_resolve.rs
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+      - vendor
+      - xtask/cross-version
+    github_actions: pipemesh-cross-version.yml
+
+  # Mirrors release.yml's aarch64 leg on GitHub's runner, as before. Runs
+  # only when a build input of that leg changed (the old paths: filter).
+  aarch64_crossbuild:
+    job_type: build
+    stage: vm
+    checkout:
+      - Cargo.toml
+      - Cargo.lock
+      - vendor
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+    github_actions: aarch64-crossbuild-check.yml

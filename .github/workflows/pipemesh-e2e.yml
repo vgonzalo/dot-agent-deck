@@ -1,0 +1,156 @@
+name: e2e (Pipemesh)
+
+# The e2e tier (lane 1), dispatched by Pipemesh: the `e2e` job of
+# .pipemesh/ci.yaml runs this workflow for every pull request and every
+# commit on main, and waits for its verdict.
+#
+# Moved out of ci.yml (its `e2e-build`, `e2e` and `e2e-deterministic` jobs)
+# rather than ported to a Pipemesh runner, because the tier needs a VM:
+# the composer probe's export path rule refuses every export on an
+# overlayfs `/` (docs/develop/rwx.md, "The export chain"), and a container
+# runner's root is overlayfs. A GitHub runner's root is ext4, which is why
+# ci.yml never needed scripts/rwx-export-root.sh.
+#
+# The steps are ci.yml's, with two changes: every checkout is of
+# `inputs.pipemesh_sha` (GitHub reads this file from main; the revision
+# under test is the one Pipemesh names), and DAD_VERSION comes from the
+# `version` job here instead of ci.yml's `changes` job.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pipemesh_sha:
+        description: Commit to test (set by Pipemesh)
+        type: string
+        required: true
+      pipemesh_run:
+        description: Pipemesh job run (set by Pipemesh)
+        type: string
+        required: true
+
+run-name: e2e · ${{ inputs.pipemesh_run }}
+
+concurrency:
+  group: pipemesh-e2e-${{ inputs.pipemesh_sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Issue #326: the version the binaries report. See ci.yml's `changes` job.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      dad_version: ${{ steps.version.outputs.dad_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.pipemesh_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/latest-release-version.sh
+          sparse-checkout-cone-mode: false
+      - id: version
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(scripts/latest-release-version.sh "https://github.com/$REPO.git")
+          echo "dad_version=$version" | tee -a "$GITHUB_OUTPUT"
+
+  e2e-build:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      # No debug info: every shard downloads this archive (2.9 GB measured
+      # 2026-10-19). See ci.yml's history for the full note.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_VERSION: ${{ needs.version.outputs.dad_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.pipemesh_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+      # No Swatinem/rust-cache here. A dispatched run always runs on main's
+      # ref, pull requests' code included, so a cache it saved would land in
+      # main's scope, which ci.yml's `save-if` deliberately kept PR code out
+      # of. Builds are cold until a trusted-only save path exists.
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cargo-nextest@0.9.149
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+      - run: cargo nextest archive --workspace --features e2e --archive-file e2e.tar.zst
+      - name: Record the archive's size
+        run: |
+          echo "e2e archive: $(du -h e2e.tar.zst | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-archive
+          path: e2e.tar.zst
+          overwrite: true
+          compression-level: 0
+          retention-days: 3
+
+  e2e:
+    needs: e2e-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1", "2", "3", "4", version]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.pipemesh_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cargo-nextest@0.9.149
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+      - if: matrix.shard != 'version'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - if: matrix.shard != 'version'
+        run: scripts/install-pinned-opencode.sh
+      # A first attempt bounded at 5 minutes, then one more at 20: the
+      # download of the 2.9 GB archive is the tier's slowest step.
+      - id: download-archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          name: e2e-archive
+      - if: steps.download-archive.outcome != 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 20
+        with:
+          name: e2e-archive
+      - env:
+          SHARD: ${{ matrix.shard }}
+          DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+        run: |
+          scripts/e2e-shard.sh "$SHARD" \
+            cargo nextest run --archive-file e2e.tar.zst --workspace-remap . \
+            --extract-to . --extract-overwrite --retries 1
+      - name: Preserve this attempt's test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nextest-e2e-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: target/nextest/default/junit.xml
+          if-no-files-found: warn

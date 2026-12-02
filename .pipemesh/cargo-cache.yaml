@@ -1,0 +1,12 @@
+# The Cargo registry and git checkouts, shared by every Rust job in
+# .pipemesh/ci.yaml (rust-env.yaml points CARGO_HOME at .cargo-home).
+# Plain data: no type:. Pull requests restore what main's pipeline saved
+# and never save, which keeps ci.yml's "save only from main" rule.
+# target/ is not cached: a workspace build is several GB, over the 2 GiB
+# entry limit.
+key: cargo-${checksum:Cargo.lock}
+restore_keys:
+  - cargo-
+paths:
+  - .cargo-home/registry
+  - .cargo-home/git

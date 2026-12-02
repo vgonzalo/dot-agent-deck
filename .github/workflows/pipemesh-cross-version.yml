@@ -1,0 +1,121 @@
+name: cross-version (Pipemesh)
+
+# CLAUDE.md rule 12's cross-version check, dispatched by Pipemesh: the
+# `cross_version` job of .pipemesh/ci.yaml runs this workflow and waits for
+# its verdict. Pipemesh runs it only when a file the binary is built from
+# changed (that job's `checkout:`, the same list scripts/ci-changes.sh calls
+# `binary`), which replaces ci.yml's `changes` gate.
+#
+# Moved out of ci.yml rather than ported to a Pipemesh runner because it
+# needs a VM: bubblewrap sandboxes with unprivileged user namespaces, which
+# take `sysctl kernel.apparmor_restrict_unprivileged_userns=0` on the host.
+#
+# The steps are ci.yml's `cross-version`, checking out `inputs.pipemesh_sha`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pipemesh_sha:
+        description: Commit to test (set by Pipemesh)
+        type: string
+        required: true
+      pipemesh_run:
+        description: Pipemesh job run (set by Pipemesh)
+        type: string
+        required: true
+
+run-name: cross-version · ${{ inputs.pipemesh_run }}
+
+permissions:
+  contents: read
+
+jobs:
+  cross-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.pipemesh_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # A short, disk-backed runs root: a Unix socket address is capped
+          # at 108 bytes (see ci.yml's history for the full note).
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /xr
+          df -h / "$GITHUB_WORKSPACE/.."
+      - id: plan
+        env:
+          HEAD_SHA: ${{ inputs.pipemesh_sha }}
+        run: |
+          set -euo pipefail
+          previous=$(git describe --tags --abbrev=0 --exclude '*-*' "$HEAD_SHA")
+          protocol() {
+            git show "$1:src/daemon_protocol.rs" \
+              | sed -n 's/^pub const PROTOCOL_VERSION: u32 = \([0-9]*\);$/\1/p'
+          }
+          old=$(protocol "$previous")
+          new=$(protocol "$HEAD_SHA")
+          echo "commit=$HEAD_SHA previous=$previous protocol $old -> $new"
+          if [ -z "$old" ] || [ -z "$new" ]; then
+            echo "::error::could not read PROTOCOL_VERSION at $previous or $HEAD_SHA"
+            exit 1
+          fi
+          if [ "$old" != "$new" ]; then
+            message="PROTOCOL_VERSION moves from $old ($previous) to $new at $HEAD_SHA, so the two builds refuse each other by design; no cross-version run. Record that refusal as the CLAUDE.md rule 12 outcome."
+            echo "::notice::$message"
+            mkdir -p .dot-agent-deck/xver-evidence
+            printf '# Cross-version check: not run\n\n%s\n' "$message" \
+              > ".dot-agent-deck/xver-evidence/$HEAD_SHA-protocol-refusal.md"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+          REPO: ${{ github.repository }}
+        run: |
+          rc=0
+          cargo xver --repo "$REPO" --branch "$COMMIT" --previous "$PREVIOUS" \
+            --direction both --probe generic --allow-build-changes --min-free-gib 15 \
+            --runs-root /xr || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning title=cross-version declared contract break::$COMMIT against $PREVIOUS: a tell failed exactly as a contract break declared between the two builds says it will. That is the CLAUDE.md rule 12 outcome to record, not a regression; the job summary and the evidence artifact name the break."
+            exit 0
+          fi
+          exit "$rc"
+      - name: Summarise the verdicts
+        if: always() && steps.plan.outcome == 'success'
+        run: |
+          {
+            echo "### cross-version"
+            echo
+            shopt -s nullglob
+            files=(.dot-agent-deck/xver-evidence/*.md)
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "No evidence file was written."
+            fi
+            for f in "${files[@]}"; do
+              verdict=$(grep -m1 '^\*\*Verdict:' "$f" || head -n 3 "$f" | tail -n 1)
+              echo "- \`$(basename "$f")\`: $verdict"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve the evidence
+        if: always() && steps.plan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: xver-evidence-attempt-${{ github.run_attempt }}
+          path: .dot-agent-deck/xver-evidence/
+          if-no-files-found: warn
+          include-hidden-files: true
