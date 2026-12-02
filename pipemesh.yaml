@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://pipemesh.io/api/meta/pipemesh-definition.schema.json
+#
+# Pipemesh runs the Linux CI (.pipemesh/ci.yaml) on every pull request and
+# on every commit on main. Releases (release.yml, tag-release.yml), the
+# macOS jobs in ci.yml, docs publishing and the repository-maintenance
+# workflows stay on GitHub Actions.
+ci: !include .pipemesh/ci.yaml
+
+pipeline:
+  type: pipeline
+  stages:
+    - verify
+  jobs:
+    # Post-merge verification of main (ci.yml's `push: main` run). The
+    # board shows main red the moment a commit breaks it, which is what
+    # ci.yml's notify-main-red job existed to say.
+    ci:
+      job_type: workflow
+      stage: verify
+      body: !ref ci
+
+pipemesh:
+  pipelines:
+    pipeline: !ref pipeline
+  workflows:
+    checks:
+      body: !ref ci
+      on: pull_request
+      targets:
+        - main

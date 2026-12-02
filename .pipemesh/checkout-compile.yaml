@@ -1,0 +1,27 @@
+# What compiling the whole workspace with every target reads (clippy
+# --all-targets, the Windows type-check, the desktop crate): the release
+# set (checkout-release.yaml, repeated here; a checkout is one list), plus
+# the integration tests and their fixtures, pi-extension/test (the lib's
+# tests include its cases), the desktop front-end files the desktop crate
+# include_str!s, and clippy's config. Plain data: no type:.
+- Cargo.toml
+- Cargo.lock
+- .cargo
+- scripts/link-gate.sh
+- scripts/build-gate.sh
+- scripts/windows-cross-check.sh
+- build.rs
+- build_version_resolve.rs
+- src
+- assets
+- pi-extension/src
+- pi-extension/test
+- examples
+- xtask
+- tests
+- desktop/src-tauri
+- desktop/src
+- vendor
+- docs/**/*.md
+- docs/published.toml
+- clippy.toml

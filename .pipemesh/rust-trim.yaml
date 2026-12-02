@@ -1,0 +1,9 @@
+# Runs after a passing Rust job's script, before Pipemesh saves its cache
+# (plain data: no type:). Removes this workspace's own crates from target/
+# (the profile or target the job built, from CARGO_TRIM_ARGS) and the
+# incremental state, so the cache holds third-party artifacts only: those
+# change only with Cargo.lock, which keys the cache, and keep the entry
+# under Pipemesh's 2 GiB cap. .rwx/ci.yml trims its caches the same way.
+- cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name' | sed 's/^/-p /' | xargs cargo clean -q ${CARGO_TRIM_ARGS:-} || true
+- rm -rf target/*/incremental target/*/*/incremental
+- du -sh target .cargo-home 2>/dev/null || true

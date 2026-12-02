@@ -1,0 +1,454 @@
+# yaml-language-server: $schema=https://pipemesh.io/api/meta/pipemesh-body.schema.json
+#
+# The Linux CI suite, ported from .github/workflows/ci.yml. One body serves
+# the `checks` workflow (every pull request) and the pipeline's `ci` job
+# (every commit on main, which replaces ci.yml's post-merge run).
+#
+# Where each ci.yml job went:
+#   fmt, clippy, build-release, release-lib, windows-cross-check, security,
+#   nix, devbox, desktop-web, desktop-browser, desktop-driver
+#     -> Pipemesh jobs below, on amd64 runners, in the ci_image toolchain image
+#   test -> `test` (root and desktop crates), `xtask` (the xtask crates and
+#     `cargo xtask linkage-check`, which build-release ran), `pi_extension`
+#   e2e-build, e2e, e2e-deterministic -> `e2e` (pipemesh-e2e.yml on Actions)
+#   cross-version -> `cross_version` (pipemesh-cross-version.yml on Actions)
+#   aarch64-crossbuild-check.yml -> `aarch64_crossbuild` (same file, dispatched)
+#   changes -> each job's checkout: decides when it runs again
+#   build -> this body's verdict (the `ci` job / the `checks` run)
+#   build-macos*, build-windows, notify-main-red -> stay in ci.yml
+#
+# Checkouts. Every build job lists what it reads, so a commit that touches
+# none of it reuses the job's last pass (`skip: built`) instead of running.
+# The Rust jobs share three tiers, each a superset of the one before:
+# checkout-release.yaml (building the root crate: flake.nix's own source
+# list), checkout-compile.yaml (the whole workspace with every target) and
+# checkout-test.yaml (plus what the tests open at run time). The checkout
+# is enforced: a file a job reads but does not list is not there, and the
+# job fails on it — extend the tier, never fall back to `true`.
+#
+# Caches. Each Rust job has its own cache, keyed on Cargo.lock and the
+# toolchain image's Dockerfile, holding the Cargo registry and its target/
+# with the workspace's own crates cleaned out (rust-trim.yaml), so a run
+# compiles only this repository's crates. A save over Pipemesh's 2 GiB
+# entry cap is refused with a warning, never a failure. Pull requests save
+# into their own namespace, promoted when they merge.
+#
+# Every job that runs in ci_image names a linux-amd64-* runner: the image
+# is amd64, like GitHub's ubuntu-latest that the old CI ran on.
+type: workflow
+stages:
+  - image
+  - rust
+  - desktop
+  - vm
+jobs:
+  # The toolchain image (.pipemesh/ci-image/Dockerfile). Rebuilt only when
+  # that directory changes; a PR that changes it builds its own copy.
+  ci_image:
+    job_type: build
+    stage: image
+    runner: linux-amd64-medium
+    checkout:
+      - .pipemesh/ci-image
+    script: echo "building the CI toolchain image from .pipemesh/ci-image"
+    produces:
+      ci_image:
+        type: oci
+        build: .pipemesh/ci-image
+
+  # rustfmt reads the Rust sources and the manifests that name them.
+  fmt:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-small
+    checkout:
+      - "**/*.rs"
+      - "**/Cargo.toml"
+      - Cargo.lock
+      - .cargo
+    script: cargo fmt --check
+
+  clippy:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    checkout: !include .pipemesh/checkout-compile.yaml
+    cache:
+      key: clippy-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - clippy-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    before_script: !include .pipemesh/rust-env.yaml
+    script: cargo clippy --workspace --all-targets --features e2e,e2e-live -- -D warnings
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  build_release:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    checkout: !include .pipemesh/checkout-release.yaml
+    cache:
+      key: release-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - release-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      CARGO_TRIM_ARGS: --release
+    before_script: !include .pipemesh/rust-env.yaml
+    script: cargo build --release
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # The root and desktop crates' tests. The xtask crates are the `xtask`
+  # job's, because their tests read the whole repository.
+  test:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    checkout: !include .pipemesh/checkout-test.yaml
+    cache:
+      key: test-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - test-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      cargo nextest run --workspace \
+        --exclude xtask-cross-version --exclude xtask-docs --exclude xtask-linkage-check \
+        --exclude xtask-screenshots --exclude xtask-site --exclude spec
+      cargo test --locked --manifest-path vendor/crossterm/Cargo.toml --lib event::source::unix::mio::tests
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # The repository's consistency gates: the xtask crates' tests check
+  # workflows, renovate.json, the docs and CLAUDE.md against each other,
+  # and `cargo xtask linkage-check` checks the catalog against the tests.
+  # They read the whole repository by design, so they run on every commit;
+  # the crates are small, and the cache keeps their dependencies.
+  xtask:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    checkout: true
+    cache:
+      key: xtask-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - xtask-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      DAD_REQUIRE_GO_TASK: "1"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      cargo nextest run \
+        -p xtask-cross-version -p xtask-docs -p xtask-linkage-check \
+        -p xtask-screenshots -p xtask-site -p spec
+      cargo xtask linkage-check
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # The pi extension's typecheck (was the first steps of ci.yml's `test`).
+  pi_extension:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-small
+    checkout:
+      - pi-extension
+    cache:
+      key: pi-npm-${checksum:pi-extension/package-lock.json}
+      restore_keys:
+        - pi-npm-
+      paths:
+        - .npm
+    script: |
+      cd pi-extension
+      npm ci --ignore-scripts --cache "$PIPEMESH_WORKSPACE/.npm"
+      npm run typecheck
+
+  release_lib:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    timeout_seconds: 2700
+    checkout: !include .pipemesh/checkout-test.yaml
+    cache:
+      key: release-lib-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - release-lib-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      CARGO_TRIM_ARGS: --release
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      scripts/test-release-lib.sh
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  windows_cross_check:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    checkout: !include .pipemesh/checkout-compile.yaml
+    cache:
+      key: windows-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - windows-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      CARGO_TRIM_ARGS: --target x86_64-pc-windows-msvc
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      # The pinned toolchain's directory, read from rustup (the script's
+      # default names stable-*).
+      WINDOWS_CROSS_CHECK_TOOLCHAIN="$(rustup show home)/toolchains/$(rustup show active-toolchain | cut -d' ' -f1)"
+      export WINDOWS_CROSS_CHECK_TOOLCHAIN
+      echo "toolchain: $WINDOWS_CROSS_CHECK_TOOLCHAIN"
+      scripts/windows-cross-check.sh
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # A task, not a build: `cargo audit` reads the RustSec advisory database,
+  # which changes without a commit here, so it runs on every revision. It
+  # reads the lockfile and the vendored crates' manifests.
+  security:
+    job_type: task
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    checkout:
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo
+      - vendor
+      - scripts/audit-vendored-upstream.sh
+    cache:
+      key: security-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - security-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      cargo install cargo-audit --locked
+      cargo audit
+      scripts/audit-vendored-upstream.sh
+
+  # Checks out everything: Nix evaluates this repository as a git flake,
+  # and a sparse working tree would leave tracked files it reads missing.
+  nix:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    before_script: !include .pipemesh/nix-install.yaml
+    script: nix flake check -L --all-systems
+
+  # Checks out everything: check-pin-lockstep.sh compares pins across the
+  # workflows, .rwx/, renovate.json, devbox.json and more.
+  devbox:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    before_script: !include .pipemesh/nix-install.yaml
+    script: |
+      scripts/check-pin-lockstep.sh
+      curl -fsSL --retry 5 https://get.jetify.com/devbox | bash -s -- -f
+      devbox run -- bash scripts/devbox-smoke.sh
+
+  # desktop/ alone, plus the shared fixtures its tests import
+  # (../../../tests/fixtures/*.json), so a Rust-only change reuses it.
+  desktop_web:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    checkout:
+      - desktop
+      - tests/fixtures
+    cache: !include .pipemesh/pnpm-cache.yaml
+    script: |
+      export npm_config_store_dir="$PWD/.pnpm-store"
+      cd desktop
+      pnpm install --frozen-lockfile
+      pnpm test
+      # tsc --noEmit + vite build: the type gate and the bundle gate.
+      pnpm build
+      # Issue #953: the driver seam must not leak into a normal bundle.
+      ! grep -rl __dadDriver dist/
+
+  # Issues #823/#836: the production bundle in real engines (Chromium and
+  # WebKit). Advisory in ci.yml's branch protection; here it is part of the
+  # verdict.
+  desktop_browser:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    timeout_seconds: 2700
+    checkout:
+      - desktop
+      - tests/fixtures
+    cache: !include .pipemesh/pnpm-cache.yaml
+    script: |
+      export npm_config_store_dir="$PWD/.pnpm-store"
+      cd desktop
+      pnpm install --frozen-lockfile
+      # Browser revisions are pinned by the lockfile's @playwright/test;
+      # --with-deps apt-installs WebKit's GTK4/GStreamer runtime.
+      pnpm exec playwright install --with-deps chromium webkit
+      pnpm test:browser:types
+      pnpm test:browser
+
+  # Issue #953: the Tauri app driven through WebKitWebDriver under Xvfb.
+  # Reads the root crate's build inputs (checkout-release.yaml's list,
+  # repeated), the whole desktop app and the fixtures its tests import.
+  desktop_driver:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-large
+    timeout_seconds: 2700
+    checkout:
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+      - scripts/latest-release-version.sh
+      - build.rs
+      - build_version_resolve.rs
+      - src
+      - assets
+      - pi-extension/src
+      - examples
+      - xtask
+      - tests/common
+      - tests/fixtures
+      - desktop
+      - vendor
+      - docs/**/*.md
+      - docs/published.toml
+    cache:
+      key: driver-${checksum:Cargo.lock}-${checksum:desktop/pnpm-lock.yaml}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - driver-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - .cargo-home/bin
+        - target
+        - .pnpm-store
+    env:
+      TAURI_DRIVER_VERSION: 2.0.6
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export npm_config_store_dir="$PWD/.pnpm-store"
+      # Pinned, so a cached .cargo-home/bin copy is the same binary.
+      command -v tauri-driver >/dev/null || cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"
+      cargo build --locked --bin dot-agent-deck
+      cd desktop
+      pnpm install --frozen-lockfile
+      pnpm test:driver:types
+      VITE_DAD_DRIVER_SEAM=1 pnpm tauri build --debug --no-bundle
+      DAD_DRIVER_NATIVE_DRIVER=/usr/bin/WebKitWebDriver \
+        xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96" pnpm test:driver
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # The e2e tier needs a VM (an ext4 `/` for the composer probe's export
+  # rule), so it stays on GitHub's runners: Pipemesh dispatches the workflow
+  # for this revision and waits. Its checkout is the test tier's (the e2e
+  # tests are the root crate's tests/e2e_*.rs): Pipemesh can't enforce an
+  # Actions checkout, so the list only decides when it runs again.
+  e2e:
+    job_type: build
+    stage: vm
+    checkout: !include .pipemesh/checkout-test.yaml
+    github_actions: pipemesh-e2e.yml
+
+  # Needs a VM (bubblewrap + a host sysctl). Runs only when a file the
+  # binary is built from changed: the list scripts/ci-changes.sh calls
+  # `binary`. The list is the trigger, not the workspace.
+  cross_version:
+    job_type: build
+    stage: vm
+    checkout:
+      - src
+      - build.rs
+      - build_version_resolve.rs
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+      - vendor
+      - xtask/cross-version
+    github_actions: pipemesh-cross-version.yml
+
+  # Mirrors release.yml's aarch64 leg on GitHub's runner, as before. Runs
+  # only when a build input of that leg changed (the old paths: filter).
+  aarch64_crossbuild:
+    job_type: build
+    stage: vm
+    checkout:
+      - Cargo.toml
+      - Cargo.lock
+      - vendor
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+    github_actions: aarch64-crossbuild-check.yml

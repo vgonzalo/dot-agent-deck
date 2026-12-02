@@ -1,0 +1,10 @@
+# Single-user Nix for the `nix` and `devbox` jobs (plain data: no type:).
+# Replaces DeterminateSystems/nix-installer-action and the Nix half of
+# jetify-com/devbox-install-action. The job runs as root in a container
+# with no init and no user namespaces: no daemon, no build users, no
+# sandbox.
+- export NIX_CONFIG="$(printf 'experimental-features = nix-command flakes\nbuild-users-group =\nsandbox = false\n')"
+- export USER=root
+- curl -fsSL --retry 5 https://nixos.org/nix/install | sh -s -- --no-daemon --yes
+- . "$HOME/.nix-profile/etc/profile.d/nix.sh"
+- nix --version

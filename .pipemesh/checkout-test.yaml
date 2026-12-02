@@ -1,0 +1,47 @@
+# What the root crate's and the desktop crate's tests read: the compile
+# set (checkout-compile.yaml, repeated), plus the repository files tests
+# open at run time — nextest's config (.config), the dogfood config, agent
+# skill and settings directories, the docs and site the published-docs
+# tests walk, the changelog the assemble-changelog test reads, the scripts
+# tests execute (opencode pins, the RWX cargo shim). Plain data.
+#
+# Left out, so a change to them reuses the tests: .github, .pipemesh,
+# flake.*, tauri-deps, devbox.lock, renovate.json, Taskfile.yml, the rest
+# of desktop/ (its own jobs test it), and repository metadata. The xtask
+# crates, whose tests check the whole repository, are the `xtask` job's.
+- Cargo.toml
+- Cargo.lock
+- .cargo
+- .config
+- build.rs
+- build_version_resolve.rs
+- src
+- assets
+- pi-extension
+- examples
+- xtask
+- tests
+- desktop/src-tauri
+- desktop/src
+- vendor
+- docs
+- site
+- prds
+- audit
+- scripts
+- clippy.toml
+- .dot-agent-deck.toml
+- .dot-agent-deck
+- .claude
+- .agents
+- .pi
+- .rwx
+- .gitignore
+- .gitattributes
+- opencode.json
+- devbox.json
+- AGENTS.md
+- CLAUDE.md
+- README.md
+- CHANGELOG.md
+- changelog.d
