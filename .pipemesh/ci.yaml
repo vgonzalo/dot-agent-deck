@@ -34,10 +34,9 @@
 # into their own namespace, promoted when they merge.
 #
 # Every job that runs in ci_image names a linux-amd64-* runner: the image
-# is amd64, like GitHub's ubuntu-latest that the old CI ran on. Medium at
-# most: pipemesh.io's shared runner pools launch nodes of up to 4 vCPU, so
-# a `large` pod (8 vCPU, 26 GiB) is never scheduled and waits until it is
-# cancelled.
+# is amd64, like GitHub's ubuntu-latest that the old CI ran on. The jobs
+# that compile or run the suites take `large`; ci_image stays `medium`,
+# fmt and pi_extension `small`.
 type: workflow
 stages:
   - image
@@ -80,7 +79,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: clippy-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -100,7 +99,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: !include .pipemesh/checkout-release.yaml
     cache:
       key: release-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -124,7 +123,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
       key: test-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -168,7 +167,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: true
     cache:
       key: xtask-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -215,7 +214,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     timeout_seconds: 2700
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
@@ -245,7 +244,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: windows-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -277,7 +276,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout:
       - Cargo.toml
       - Cargo.lock
@@ -307,7 +306,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     before_script: !include .pipemesh/nix-install.yaml
     script: nix flake check -L --all-systems
 
@@ -319,7 +318,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     before_script: !include .pipemesh/nix-install.yaml
     script: |
       scripts/check-pin-lockstep.sh
@@ -336,7 +335,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout:
       - desktop
       - tests/fixtures
@@ -363,7 +362,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     timeout_seconds: 2700
     checkout:
       - desktop
@@ -388,7 +387,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     timeout_seconds: 2700
     checkout:
       - Cargo.toml
