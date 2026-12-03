@@ -464,19 +464,19 @@ jobs:
     # The compiled tests and the pinned OpenCode installs.
     cache:
       key: e2e-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
-      # A miss starts from the `test` job's entry: the same profile and
-      # debug setting, so its compiled dependencies are this build's too.
       restore_keys:
         - e2e-
-        - test-
       paths:
         - .cargo-home/registry
         - .cargo-home/git
         - target
         - .opencode-cache
     env:
-      # As the `test` job's, so they share compiled dependencies.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # No debug info: with the `test` job's line tables (to share its
+      # compiled dependencies) the build was no faster from its cache (2m26s
+      # against 2m17s cold), target/debug reached 30 GB and the job's memory
+      # 43 of 52 GiB (run 22).
+      CARGO_PROFILE_DEV_DEBUG: "0"
       DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
       # One test per CPU of the node (a pod with no CPU limit sees them all).
       NEXTEST_TEST_THREADS: "16"
