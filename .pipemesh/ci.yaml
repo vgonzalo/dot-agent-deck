@@ -10,7 +10,7 @@
 #     -> Pipemesh jobs below, on amd64 runners, in the ci_image toolchain image
 #   test -> `test` (root and desktop crates), `xtask` (the xtask crates and
 #     `cargo xtask linkage-check`, which build-release ran), `pi_extension`
-#   e2e-build, e2e, e2e-deterministic -> `e2e` (pipemesh-e2e.yml on Actions)
+#   e2e-build, e2e, e2e-deterministic -> `e2e` (one xlarge job)
 #   cross-version -> `cross_version` (pipemesh-cross-version.yml on Actions)
 #   aarch64-crossbuild-check.yml -> `aarch64_crossbuild` (same file, dispatched)
 #   changes -> each job's checkout: decides when it runs again
@@ -34,10 +34,9 @@
 # into their own namespace, promoted when they merge.
 #
 # Every job that runs in ci_image names a linux-amd64-* runner: the image
-# is amd64, like GitHub's ubuntu-latest that the old CI ran on. Medium at
-# most: pipemesh.io's shared runner pools launch nodes of up to 4 vCPU, so
-# a `large` pod (8 vCPU, 26 GiB) is never scheduled and waits until it is
-# cancelled.
+# is amd64, like GitHub's ubuntu-latest that the old CI ran on. The jobs
+# that compile or run the suites take `large`; ci_image stays `medium`,
+# fmt and pi_extension `small`.
 type: workflow
 stages:
   - image
@@ -80,7 +79,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: clippy-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -100,7 +99,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: !include .pipemesh/checkout-release.yaml
     cache:
       key: release-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -124,7 +123,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
       key: test-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -168,7 +167,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: true
     cache:
       key: xtask-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -215,7 +214,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     timeout_seconds: 2700
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
@@ -245,7 +244,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: windows-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -277,7 +276,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout:
       - Cargo.toml
       - Cargo.lock
@@ -307,7 +306,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     before_script: !include .pipemesh/nix-install.yaml
     script: nix flake check -L --all-systems
 
@@ -319,7 +318,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     before_script: !include .pipemesh/nix-install.yaml
     script: |
       scripts/check-pin-lockstep.sh
@@ -336,7 +335,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     checkout:
       - desktop
       - tests/fixtures
@@ -363,7 +362,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     timeout_seconds: 2700
     checkout:
       - desktop
@@ -388,7 +387,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
+    runner: linux-amd64-large
     timeout_seconds: 2700
     checkout:
       - Cargo.toml
@@ -444,16 +443,49 @@ jobs:
       EOS
     after_script: !include .pipemesh/rust-trim.yaml
 
-  # The e2e tier needs a VM (an ext4 `/` for the composer probe's export
-  # rule), so it stays on GitHub's runners: Pipemesh dispatches the workflow
-  # for this revision and waits. Its checkout is the test tier's (the e2e
-  # tests are the root crate's tests/e2e_*.rs): Pipemesh can't enforce an
-  # Actions checkout, so the list only decides when it runs again.
+  # The e2e tier (lane 1). It needs no VM. It needs `/` on a filesystem the composer probe's
+  # export rule accepts (ext2/3/4, XFS, Btrfs, tmpfs); a container's `/` is
+  # overlayfs. scripts/rwx-export-root.sh, which upstream runs on RWX, builds
+  # such a root in a private mount namespace and chroots into it. That needs
+  # CAP_SYS_ADMIN and CAP_SYS_CHROOT, which only a `dockerd: true` job's
+  # (privileged) pod has. One xlarge job (16 vCPU, a node of its own) builds
+  # and runs the suite with one test per CPU, as upstream's four 4-vCPU
+  # shards do between them; see scripts/pipemesh-e2e.sh.
   e2e:
     job_type: build
     stage: vm
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-xlarge
+    dockerd: true
+    timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml
-    github_actions: pipemesh-e2e.yml
+    # The compiled tests and the pinned OpenCode installs.
+    cache:
+      key: e2e-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
+      restore_keys:
+        - e2e-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+        - .opencode-cache
+    env:
+      # No debug info: with the `test` job's line tables (to share its
+      # compiled dependencies) the build was no faster from its cache (2m26s
+      # against 2m17s cold), target/debug reached 30 GB and the job's memory
+      # 43 of 52 GiB (run 22).
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      # One test per CPU of the node (a pod with no CPU limit sees them all).
+      NEXTEST_TEST_THREADS: "16"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      scripts/pipemesh-e2e.sh
+    after_script: !include .pipemesh/rust-trim.yaml
 
   # Needs a VM (bubblewrap + a host sysctl). Runs only when a file the
   # binary is built from changed: the list scripts/ci-changes.sh calls
