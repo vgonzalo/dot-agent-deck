@@ -423,6 +423,8 @@ jobs:
         - .pnpm-store
     env:
       TAURI_DRIVER_VERSION: 2.0.6
+      # TEMPORARY experiment: GitHub runners set a UTF-8 locale.
+      LANG: C.UTF-8
     before_script: !include .pipemesh/rust-env.yaml
     script: |
       # Assigned, then exported: `export X="$(…)"` succeeds even when the
