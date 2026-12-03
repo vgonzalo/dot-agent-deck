@@ -49,3 +49,10 @@ run -E "($lane1) & not $version"
 # Alone, so its nested build may use every core (scripts/e2e-shard.sh).
 export DAD_E2E_NESTED_BUILD_JOBS=all
 run -E "$version"
+
+# Before the job's cache is saved (.pipemesh/rust-trim.yaml then drops this
+# workspace's own crates): the version test's three nested builds, its own
+# scratch target dir (tests/e2e_version_injection.rs), cold by design and
+# gigabytes, are no use to the next run. What's left, largest last:
+rm -rf target/version-injection-e2e
+du -sh target/* target/debug/* 2>/dev/null | sort -h | tail -12
