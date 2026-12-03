@@ -138,7 +138,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      # Assigned, then exported: `export X="$(…)"` succeeds even when the
+      # lookup fails, and the job would go on with no version.
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
       cargo nextest run --workspace \
         --exclude xtask-cross-version --exclude xtask-docs --exclude xtask-linkage-check \
         --exclude xtask-screenshots --exclude xtask-site --exclude spec
@@ -218,7 +221,10 @@ jobs:
       CARGO_TRIM_ARGS: --release
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      # Assigned, then exported: `export X="$(…)"` succeeds even when the
+      # lookup fails, and the job would go on with no version.
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
       scripts/test-release-lib.sh
     after_script: !include .pipemesh/rust-trim.yaml
 
@@ -252,7 +258,8 @@ jobs:
 
   # A task, not a build: `cargo audit` reads the RustSec advisory database,
   # which changes without a commit here, so it runs on every revision. It
-  # reads the lockfile and the vendored crates' manifests.
+  # reads the lockfile and the vendored crates' manifests, and `cargo
+  # install` links with the host linker .cargo/config.toml names.
   security:
     job_type: task
     stage: rust
@@ -264,6 +271,8 @@ jobs:
       - Cargo.toml
       - Cargo.lock
       - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
       - vendor
       - scripts/audit-vendored-upstream.sh
     cache:
@@ -404,7 +413,10 @@ jobs:
       TAURI_DRIVER_VERSION: 2.0.6
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      export DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      # Assigned, then exported: `export X="$(…)"` succeeds even when the
+      # lookup fails, and the job would go on with no version.
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
       export npm_config_store_dir="$PWD/.pnpm-store"
       # Pinned, so a cached .cargo-home/bin copy is the same binary.
       command -v tauri-driver >/dev/null || cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"
