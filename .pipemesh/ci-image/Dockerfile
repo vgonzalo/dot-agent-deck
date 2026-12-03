@@ -14,6 +14,10 @@
 # WebKitGTK version match what the old CI built against. amd64 only: the
 # jobs that use it run on linux-amd64-* runners.
 FROM ubuntu:24.04
+# GitHub's runners set a UTF-8 locale. Without one the desktop app's
+# window title (it has an em dash) can't be read by xdotool, and the
+# driver tier's terminal_003 finds no window.
+ENV LANG=C.UTF-8
 
 ENV DEBIAN_FRONTEND=noninteractive
 

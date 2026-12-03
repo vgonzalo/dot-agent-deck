@@ -410,7 +410,6 @@ jobs:
       - vendor
       - docs/**/*.md
       - docs/published.toml
-      - .pipemesh/xdotool-probe.sh
     cache:
       key: driver-${checksum:Cargo.lock}-${checksum:desktop/pnpm-lock.yaml}-${checksum:.pipemesh/ci-image/Dockerfile}
       restore_keys:
@@ -423,8 +422,6 @@ jobs:
         - .pnpm-store
     env:
       TAURI_DRIVER_VERSION: 2.0.6
-      # TEMPORARY experiment: GitHub runners set a UTF-8 locale.
-      LANG: C.UTF-8
     before_script: !include .pipemesh/rust-env.yaml
     script: |
       # Assigned, then exported: `export X="$(…)"` succeeds even when the
@@ -442,14 +439,8 @@ jobs:
       pnpm install --frozen-lockfile
       pnpm test:driver:types
       VITE_DAD_DRIVER_SEAM=1 pnpm tauri build --debug --no-bundle
-      # TEMPORARY: terminal_003's `xdotool search` finds no window here;
-      # the probe logs what xdotool saw each time it fails.
-      export DAD_DRIVER_XDOTOOL="$PWD/../.pipemesh/xdotool-probe.sh" XDO_PROBE_LOG="$PWD/xdo-probe.log"
-      rc=0
       DAD_DRIVER_NATIVE_DRIVER=/usr/bin/WebKitWebDriver \
-        xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96" pnpm test:driver || rc=$?
-      cat "$XDO_PROBE_LOG" 2>/dev/null || echo "xdotool probe: no failures logged"
-      exit "$rc"
+        xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96" pnpm test:driver
       EOS
     after_script: !include .pipemesh/rust-trim.yaml
 
