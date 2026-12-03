@@ -58,7 +58,7 @@
 # is `true` or `DAD_EXPORT_ROOT` is `1`: on a developer's box or a GitHub
 # runner `/` is already on a supported filesystem, and this is not something
 # to run with sudo there. `DAD_EXPORT_ROOT=1` is for other CI runners whose
-# `/` is overlayfs, such as a Pipemesh job (scripts/pipemesh-e2e-shard.sh).
+# `/` is overlayfs, such as a Pipemesh job (scripts/pipemesh-e2e.sh).
 #
 # A success of this script does not prove the tests took the supported
 # branch: lane 1 passes on the unsupported one too. The `export-chain branch:

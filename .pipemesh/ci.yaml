@@ -460,74 +460,40 @@ jobs:
   # overlayfs. scripts/rwx-export-root.sh, which upstream runs on RWX, builds
   # such a root in a private mount namespace and chroots into it. That needs
   # CAP_SYS_ADMIN and CAP_SYS_CHROOT, which only a `dockerd: true` job's
-  # (privileged) pod has. As on GitHub and RWX: one build, then four
-  # partitions and the version test, each on a 4-vCPU machine (upstream's
-  # timing-sensitive tests were tuned on that size).
-  e2e_build:
+  # (privileged) pod has. One xlarge job (16 vCPU, a node of its own) builds
+  # and runs the suite with one test per CPU, as upstream's four 4-vCPU
+  # shards do between them; see scripts/pipemesh-e2e.sh.
+  e2e_xlarge:
     job_type: build
     stage: vm
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: linux-amd64-xlarge
+    dockerd: true
+    timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml
+    # The compiled tests and the pinned OpenCode installs.
     cache:
-      key: e2e-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      key: e2e-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
       restore_keys:
         - e2e-
       paths:
         - .cargo-home/registry
         - .cargo-home/git
         - target
+        - .opencode-cache
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
-    # 1.7 GB, read only by this run's shards: kept a day, not the default
-    # 30, so a pull request's runs don't fill its artifact space.
-    produces:
-      e2e_archive:
-        path: e2e.tar.zst
-        expire: 1d
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      # One test per CPU of the node (a pod with no CPU limit sees them all).
+      NEXTEST_TEST_THREADS: "16"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
-      as-ci cargo nextest archive --workspace --features e2e --archive-file e2e.tar.zst
-      du -h e2e.tar.zst
+      scripts/pipemesh-e2e.sh
     after_script: !include .pipemesh/rust-trim.yaml
-
-  e2e_shard:
-    job_type: build
-    stage: vm
-    matrix:
-      shard:
-        - "1"
-        - "2"
-        - "3"
-        - "4"
-        - version
-    consumes:
-      TOOLCHAIN_IMAGE: ci_image/ci_image
-      E2E_ARCHIVE: e2e_build/e2e_archive
-    image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-medium
-    dockerd: true
-    timeout_seconds: 3600
-    checkout: !include .pipemesh/checkout-test.yaml
-    # The pinned OpenCode installs; see scripts/pipemesh-e2e-shard.sh.
-    cache:
-      key: opencode-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
-      paths: [.opencode-cache]
-    env:
-      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
-      # Upstream's shards run on 4-vCPU machines and the timed tests are
-      # tuned for that. A pod with no CPU limit sees every CPU of its node,
-      # so nextest would start one test per node CPU.
-      NEXTEST_TEST_THREADS: "4"
-    before_script: !include .pipemesh/rust-env.yaml
-    script: |
-      # Gives `ci` sudo and runs the shard in an export root on the pod's
-      # disk (the job's / is overlayfs); see the script.
-      scripts/pipemesh-e2e-shard.sh "$shard" "$E2E_ARCHIVE"
 
   # Needs a VM (bubblewrap + a host sysctl). Runs only when a file the
   # binary is built from changed: the list scripts/ci-changes.sh calls
