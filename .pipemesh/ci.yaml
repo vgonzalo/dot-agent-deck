@@ -454,23 +454,22 @@ jobs:
     checkout: !include .pipemesh/checkout-test.yaml
     github_actions: pipemesh-e2e.yml
 
-  # EXPERIMENT: the e2e tier on a Pipemesh runner, beside the Actions one.
+  # EXPERIMENT: the e2e tier on Pipemesh runners, beside the Actions one.
   # The tier needs no VM. It needs `/` on a filesystem the composer probe's
   # export rule accepts (ext2/3/4, XFS, Btrfs, tmpfs); a container's `/` is
   # overlayfs. scripts/rwx-export-root.sh, which upstream runs on RWX, builds
   # such a root in a private mount namespace and chroots into it. That needs
   # CAP_SYS_ADMIN and CAP_SYS_CHROOT, which only a `dockerd: true` job's
-  # (privileged) pod has. Built here, in the same job, so the 1.7 GB nextest
-  # archive never moves.
-  e2e_pipemesh:
+  # (privileged) pod has. As on GitHub and RWX: one build, then four
+  # partitions and the version test, each on a 4-vCPU machine (upstream's
+  # timing-sensitive tests were tuned on that size).
+  e2e_build:
     job_type: build
     stage: vm
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
     runner: linux-amd64-large
-    dockerd: true
-    timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
       key: e2e-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -482,14 +481,38 @@ jobs:
         - target
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
-      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+    produces:
+      e2e_archive: e2e.tar.zst
     before_script: !include .pipemesh/rust-env.yaml
     script: |
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
-      # What this pod can do, for the log.
-      grep -E '^(CapEff|Seccomp|NoNewPrivs):' /proc/self/status
-      echo "workspace filesystem: $(stat -f -c %T "$PWD")"
+      as-ci cargo nextest archive --workspace --features e2e --archive-file e2e.tar.zst
+      du -h e2e.tar.zst
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  e2e_shard:
+    job_type: build
+    stage: vm
+    matrix:
+      shard:
+        - "1"
+        - "2"
+        - "3"
+        - "4"
+        - version
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/e2e_archive
+    image: !env TOOLCHAIN_IMAGE
+    runner: linux-amd64-medium
+    dockerd: true
+    timeout_seconds: 3600
+    checkout: !include .pipemesh/checkout-test.yaml
+    env:
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
       # The export root is made under the workspace (the pod's disk, not
       # its overlay root). `ci` may sudo, which the script needs for the
       # mount namespace and the chroot; it refuses unless RWX=true.
@@ -497,17 +520,12 @@ jobs:
       chmod 440 /etc/sudoers.d/ci
       mkdir -p "$PWD/.export-root"
       as-ci bash -euo pipefail <<'EOS'
-      scripts/install-pinned-opencode.sh
-      cargo nextest run --workspace --features e2e --no-run
+      if [ "$shard" != version ]; then scripts/install-pinned-opencode.sh; fi
       export RWX=true DAD_EXPORT_ROOT_BASE="$PWD/.export-root"
-      lane1='binary(/^e2e_/) | (package(dot-agent-deck) & test(/(^|::)e2e_only[a-z0-9_]*::/))'
-      version='test(=version_001_injected_build_env_reaches_the_binary)'
-      scripts/rwx-export-root.sh cargo nextest run --workspace --features e2e --retries 1 \
-        -E "($lane1) & not $version"
-      DAD_E2E_NESTED_BUILD_JOBS=all scripts/rwx-export-root.sh \
-        cargo nextest run --workspace --features e2e --retries 1 -E "$version"
+      scripts/rwx-export-root.sh scripts/e2e-shard.sh "$shard" \
+        cargo nextest run --archive-file "$E2E_ARCHIVE" --workspace-remap . \
+        --extract-to . --extract-overwrite --retries 1
       EOS
-    after_script: !include .pipemesh/rust-trim.yaml
 
   # Needs a VM (bubblewrap + a host sysctl). Runs only when a file the
   # binary is built from changed: the list scripts/ci-changes.sh calls
