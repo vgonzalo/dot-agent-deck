@@ -509,6 +509,10 @@ jobs:
     dockerd: true
     timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml
+    # The pinned OpenCode installs; see scripts/pipemesh-e2e-shard.sh.
+    cache:
+      key: opencode-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
+      paths: [.opencode-cache]
     env:
       DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
       # Upstream's shards run on 4-vCPU machines and the timed tests are

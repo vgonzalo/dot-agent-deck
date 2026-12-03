@@ -26,8 +26,20 @@ chmod 440 /etc/sudoers.d/ci
 export DAD_EXPORT_ROOT=1 DAD_EXPORT_ROOT_BASE="$PWD/.export-root"
 mkdir -p "$DAD_EXPORT_ROOT_BASE"
 
+# The pinned OpenCode installs (about a minute of npm) come from the job's
+# cache, `.opencode-cache` in the workspace, keyed by the pins' lock files.
+# The installer leaves a prefix that already holds the pinned version alone,
+# so a restored copy is checked and kept; the result is copied back for the
+# cache to save. The `version` shard runs no OpenCode test.
 if [ "$shard" != version ]; then
+  cache=$PWD/.opencode-cache
+  installs=$(getent passwd ci | cut -d: -f6)/.local/share/dot-agent-deck
+  mkdir -p "$installs"
+  if [ -d "$cache" ]; then cp -a "$cache/." "$installs/"; fi
+  chown -R ci:ci "$(dirname "$(dirname "$installs")")"
   as-ci scripts/install-pinned-opencode.sh
+  rm -rf "$cache" && mkdir -p "$cache"
+  cp -a "$installs/opencode-1" "$installs/opencode-2" "$cache/"
 fi
 
 exec as-ci scripts/rwx-export-root.sh scripts/e2e-shard.sh "$shard" \
