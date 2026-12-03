@@ -142,10 +142,14 @@ jobs:
       # lookup fails, and the job would go on with no version.
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
-      cargo nextest run --workspace \
+      # As an ordinary user in a workspace only it can write, as GitHub's
+      # runner was: the permission tests need a user root's bypass doesn't
+      # cover, and the hook tests refuse a binary under world-writable
+      # /builds (as-ci, in the toolchain image).
+      as-ci cargo nextest run --workspace \
         --exclude xtask-cross-version --exclude xtask-docs --exclude xtask-linkage-check \
         --exclude xtask-screenshots --exclude xtask-site --exclude spec
-      cargo test --locked --manifest-path vendor/crossterm/Cargo.toml --lib event::source::unix::mio::tests
+      as-ci cargo test --locked --manifest-path vendor/crossterm/Cargo.toml --lib event::source::unix::mio::tests
     after_script: !include .pipemesh/rust-trim.yaml
 
   # The repository's consistency gates: the xtask crates' tests check
@@ -225,7 +229,8 @@ jobs:
       # lookup fails, and the job would go on with no version.
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
-      scripts/test-release-lib.sh
+      # As an ordinary user; see `test`.
+      as-ci scripts/test-release-lib.sh
     after_script: !include .pipemesh/rust-trim.yaml
 
   windows_cross_check:
@@ -418,6 +423,9 @@ jobs:
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
       export npm_config_store_dir="$PWD/.pnpm-store"
+      # Everything as an ordinary user (see `test`): the driver tests open a
+      # shell in the app and wait for its prompt, which root's isn't.
+      as-ci bash -euo pipefail <<'EOS'
       # Pinned, so a cached .cargo-home/bin copy is the same binary.
       command -v tauri-driver >/dev/null || cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"
       cargo build --locked --bin dot-agent-deck
@@ -427,6 +435,7 @@ jobs:
       VITE_DAD_DRIVER_SEAM=1 pnpm tauri build --debug --no-bundle
       DAD_DRIVER_NATIVE_DRIVER=/usr/bin/WebKitWebDriver \
         xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96" pnpm test:driver
+      EOS
     after_script: !include .pipemesh/rust-trim.yaml
 
   # The e2e tier needs a VM (an ext4 `/` for the composer probe's export

@@ -73,3 +73,9 @@ ARG TASK_VERSION=3.53.1
 RUN curl -fsSL --retry 5 "https://github.com/go-task/task/releases/download/v${TASK_VERSION}/task_linux_amd64.tar.gz" \
       | tar -xz -C /usr/local/bin task \
  && task --version
+
+# The `ci` user the test jobs run as (as-ci, beside this file): an ordinary
+# account, as GitHub's `runner` was. Ubuntu's image already has `ubuntu`
+# at uid 1000.
+RUN useradd --create-home --uid 1001 --shell /bin/bash ci
+COPY as-ci /usr/local/bin/as-ci
