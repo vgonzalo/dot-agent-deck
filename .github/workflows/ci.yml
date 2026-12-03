@@ -4,7 +4,7 @@ on:
   # Pipemesh runs the Linux CI now (pipemesh.yaml, .pipemesh/ci.yaml): every
   # pull request through its `checks` workflow, every commit on main through
   # its pipeline. The jobs moved there, or into workflows Pipemesh
-  # dispatches (pipemesh-e2e.yml, pipemesh-cross-version.yml,
+  # dispatches (pipemesh-cross-version.yml,
   # aarch64-crossbuild-check.yml). What stays here needs GitHub's macOS (and,
   # when re-enabled, Windows) runners, which ran only after a merge, so the
   # `pull_request` and `merge_group` triggers went with the Linux jobs.

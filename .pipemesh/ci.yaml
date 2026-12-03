@@ -10,7 +10,7 @@
 #     -> Pipemesh jobs below, on amd64 runners, in the ci_image toolchain image
 #   test -> `test` (root and desktop crates), `xtask` (the xtask crates and
 #     `cargo xtask linkage-check`, which build-release ran), `pi_extension`
-#   e2e-build, e2e, e2e-deterministic -> `e2e` (pipemesh-e2e.yml on Actions)
+#   e2e-build, e2e, e2e-deterministic -> `e2e` (one xlarge job)
 #   cross-version -> `cross_version` (pipemesh-cross-version.yml on Actions)
 #   aarch64-crossbuild-check.yml -> `aarch64_crossbuild` (same file, dispatched)
 #   changes -> each job's checkout: decides when it runs again
@@ -443,19 +443,7 @@ jobs:
       EOS
     after_script: !include .pipemesh/rust-trim.yaml
 
-  # The e2e tier needs a VM (an ext4 `/` for the composer probe's export
-  # rule), so it stays on GitHub's runners: Pipemesh dispatches the workflow
-  # for this revision and waits. Its checkout is the test tier's (the e2e
-  # tests are the root crate's tests/e2e_*.rs): Pipemesh can't enforce an
-  # Actions checkout, so the list only decides when it runs again.
-  e2e:
-    job_type: build
-    stage: vm
-    checkout: !include .pipemesh/checkout-test.yaml
-    github_actions: pipemesh-e2e.yml
-
-  # EXPERIMENT: the e2e tier on Pipemesh runners, beside the Actions one.
-  # The tier needs no VM. It needs `/` on a filesystem the composer probe's
+  # The e2e tier (lane 1). It needs no VM. It needs `/` on a filesystem the composer probe's
   # export rule accepts (ext2/3/4, XFS, Btrfs, tmpfs); a container's `/` is
   # overlayfs. scripts/rwx-export-root.sh, which upstream runs on RWX, builds
   # such a root in a private mount namespace and chroots into it. That needs
@@ -463,7 +451,7 @@ jobs:
   # (privileged) pod has. One xlarge job (16 vCPU, a node of its own) builds
   # and runs the suite with one test per CPU, as upstream's four 4-vCPU
   # shards do between them; see scripts/pipemesh-e2e.sh.
-  e2e_xlarge:
+  e2e:
     job_type: build
     stage: vm
     consumes:

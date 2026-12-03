@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the e2e suite on a Pipemesh runner: the e2e_xlarge job in
+# Run the e2e suite on a Pipemesh runner: the e2e job in
 # .pipemesh/ci.yaml, and by hand on such a runner to debug it.
 #
 #   scripts/pipemesh-e2e.sh
