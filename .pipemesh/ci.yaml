@@ -511,6 +511,10 @@ jobs:
     checkout: !include .pipemesh/checkout-test.yaml
     env:
       DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      # Upstream's shards run on 4-vCPU machines and the timed tests are
+      # tuned for that. A pod with no CPU limit sees every CPU of its node,
+      # so nextest would start one test per node CPU.
+      NEXTEST_TEST_THREADS: "4"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
       # The export root is made under the workspace (the pod's disk, not
