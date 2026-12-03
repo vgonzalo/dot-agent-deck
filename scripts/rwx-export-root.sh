@@ -54,9 +54,11 @@
 # refused it.
 #
 # It needs passwordless `sudo` with CAP_SYS_ADMIN and CAP_SYS_CHROOT, which an
-# RWX task's sudo has (measured 2026-11-03), and refuses to run anywhere `RWX`
-# is not `true`: on a developer's box or a GitHub runner `/` is already on a
-# supported filesystem, and this is not something to run with sudo there.
+# RWX task's sudo has (measured 2026-11-03), and refuses to run unless `RWX`
+# is `true` or `DAD_EXPORT_ROOT` is `1`: on a developer's box or a GitHub
+# runner `/` is already on a supported filesystem, and this is not something
+# to run with sudo there. `DAD_EXPORT_ROOT=1` is for other CI runners whose
+# `/` is overlayfs, such as a Pipemesh job (scripts/pipemesh-e2e-shard.sh).
 #
 # A success of this script does not prove the tests took the supported
 # branch: lane 1 passes on the unsupported one too. The `export-chain branch:
@@ -82,7 +84,8 @@ case ${DAD_EXPORT_ROOT_STAGE:-outer} in
 outer)
   [ $# -ge 1 ] || die "usage: rwx-export-root.sh COMMAND [ARG...]"
   [ "$(uname -s)" = Linux ] || die "Linux only"
-  [ "${RWX:-}" = true ] || die "RWX is not 'true': this is for RWX tasks and sandboxes only"
+  [ "${RWX:-}" = true ] || [ "${DAD_EXPORT_ROOT:-}" = 1 ] ||
+    die "neither RWX=true nor DAD_EXPORT_ROOT=1: this is for CI runners whose / is overlayfs only"
   sudo -n true 2>/dev/null || die "needs passwordless sudo"
   base=${DAD_EXPORT_ROOT_BASE:-}
   if [ -z "$base" ]; then

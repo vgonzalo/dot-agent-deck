@@ -517,19 +517,9 @@ jobs:
       NEXTEST_TEST_THREADS: "4"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      # The export root is made under the workspace (the pod's disk, not
-      # its overlay root). `ci` may sudo, which the script needs for the
-      # mount namespace and the chroot; it refuses unless RWX=true.
-      echo 'ci ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ci
-      chmod 440 /etc/sudoers.d/ci
-      mkdir -p "$PWD/.export-root"
-      as-ci bash -euo pipefail <<'EOS'
-      if [ "$shard" != version ]; then scripts/install-pinned-opencode.sh; fi
-      export RWX=true DAD_EXPORT_ROOT_BASE="$PWD/.export-root"
-      scripts/rwx-export-root.sh scripts/e2e-shard.sh "$shard" \
-        cargo nextest run --archive-file "$E2E_ARCHIVE" --workspace-remap . \
-        --extract-to . --extract-overwrite --retries 1
-      EOS
+      # Gives `ci` sudo and runs the shard in an export root on the pod's
+      # disk (the job's / is overlayfs); see the script.
+      scripts/pipemesh-e2e-shard.sh "$shard" "$E2E_ARCHIVE"
 
   # Needs a VM (bubblewrap + a host sysctl). Runs only when a file the
   # binary is built from changed: the list scripts/ci-changes.sh calls
