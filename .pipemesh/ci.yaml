@@ -34,7 +34,10 @@
 # into their own namespace, promoted when they merge.
 #
 # Every job that runs in ci_image names a linux-amd64-* runner: the image
-# is amd64, like GitHub's ubuntu-latest that the old CI ran on.
+# is amd64, like GitHub's ubuntu-latest that the old CI ran on. Medium at
+# most: pipemesh.io's shared runner pools launch nodes of up to 4 vCPU, so
+# a `large` pod (8 vCPU, 26 GiB) is never scheduled and waits until it is
+# cancelled.
 type: workflow
 stages:
   - image
@@ -77,7 +80,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: linux-amd64-medium
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: clippy-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -97,7 +100,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: linux-amd64-medium
     checkout: !include .pipemesh/checkout-release.yaml
     cache:
       key: release-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -121,7 +124,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: linux-amd64-medium
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
       key: test-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -200,7 +203,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: linux-amd64-medium
     timeout_seconds: 2700
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
@@ -284,7 +287,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: linux-amd64-medium
     before_script: !include .pipemesh/nix-install.yaml
     script: nix flake check -L --all-systems
 
@@ -303,8 +306,10 @@ jobs:
       curl -fsSL --retry 5 https://get.jetify.com/devbox | bash -s -- -f
       devbox run -- bash scripts/devbox-smoke.sh
 
-  # desktop/ alone, plus the shared fixtures its tests import
-  # (../../../tests/fixtures/*.json), so a Rust-only change reuses it.
+  # desktop/, the shared fixtures its tests import (tests/fixtures), and
+  # the three files its vitest suite reads to stay in step with the Rust
+  # side and the docs (interruptedWork.test.ts, tuiStatusWords.ts,
+  # VoicePanel.test.tsx).
   desktop_web:
     job_type: build
     stage: desktop
@@ -315,6 +320,9 @@ jobs:
     checkout:
       - desktop
       - tests/fixtures
+      - src/interrupted_work.rs
+      - src/ui.rs
+      - docs/desktop/voice.md
     cache: !include .pipemesh/pnpm-cache.yaml
     script: |
       export npm_config_store_dir="$PWD/.pnpm-store"
@@ -360,7 +368,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: linux-amd64-medium
     timeout_seconds: 2700
     checkout:
       - Cargo.toml
