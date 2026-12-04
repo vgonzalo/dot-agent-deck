@@ -310,9 +310,21 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: microvm-amd64-medium
+    # What the check builds here (crate sources, the dependency build, the
+    # binary), as a binary cache the next run substitutes from
+    # (.pipemesh/nix-cache-save.sh). The binary depends on the sources; the
+    # rest on Cargo.lock and flake.lock.
+    cache:
+      key: nix-${checksum:flake.lock}-${checksum:Cargo.lock}
+      restore_keys:
+        - nix-
+      paths:
+        - .nix-cache
     before_script: !include .pipemesh/nix-install.yaml
-    script: nix flake check -L --all-systems
+    script: |
+      nix flake check -L --all-systems
+      .pipemesh/nix-cache-save.sh
 
   # check-pin-lockstep.sh compares devbox.json's pins with the workflows'
   # and .rwx/'s; `devbox run` installs devbox.json from devbox.lock, with
@@ -403,7 +415,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: microvm-amd64-medium
     timeout_seconds: 2700
     checkout:
       - Cargo.toml

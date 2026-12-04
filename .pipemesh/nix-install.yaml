@@ -4,6 +4,9 @@
 # with no init and no user namespaces: no daemon, no build users, no
 # sandbox.
 - export NIX_CONFIG="$(printf 'experimental-features = nix-command flakes\nbuild-users-group =\nsandbox = false\n')"
+# The `nix` job's restored cache (.pipemesh/nix-cache-save.sh), read as a
+# binary cache; its paths are unsigned, so signatures aren't required.
+- if [ -d .nix-cache ]; then export NIX_CONFIG="$(printf '%s\nextra-substituters = file://%s/.nix-cache\nrequire-sigs = false\n' "$NIX_CONFIG" "$PWD")"; fi
 - export USER=root
 - curl -fsSL --retry 5 https://nixos.org/nix/install | sh -s -- --no-daemon --yes
 - . "$HOME/.nix-profile/etc/profile.d/nix.sh"
