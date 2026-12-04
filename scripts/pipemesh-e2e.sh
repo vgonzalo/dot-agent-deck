@@ -23,6 +23,15 @@ set -euo pipefail
 
 echo 'ci ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ci
 chmod 440 /etc/sudoers.d/ci
+# Fail before the build, with sudo's own words, when `ci` can't use it (the
+# export root's check hides them).
+if ! as-ci sudo -n true; then
+  echo "$0: \`ci\` has no working sudo" >&2
+  grep NoNewPrivs /proc/self/status >&2 || true
+  ls -l "$(command -v sudo)" >&2 || true
+  findmnt -no TARGET,FSTYPE,OPTIONS -T "$(command -v sudo)" >&2 || true
+  exit 1
+fi
 
 export DAD_EXPORT_ROOT=1 DAD_EXPORT_ROOT_BASE="$PWD/.export-root"
 mkdir -p "$DAD_EXPORT_ROOT_BASE"
