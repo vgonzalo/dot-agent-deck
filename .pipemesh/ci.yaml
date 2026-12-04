@@ -10,7 +10,7 @@
 #     -> Pipemesh jobs below, on amd64 runners, in the ci_image toolchain image
 #   test -> `test` (root and desktop crates), `xtask` (the xtask crates and
 #     `cargo xtask linkage-check`, which build-release ran), `pi_extension`
-#   e2e-build, e2e, e2e-deterministic -> `e2e` (one large MicroVM job)
+#   e2e-build, e2e, e2e-deterministic -> `e2e` (one xlarge job)
 #   cross-version -> `cross_version` (pipemesh-cross-version.yml on Actions)
 #   aarch64-crossbuild-check.yml -> `aarch64_crossbuild` (same file, dispatched)
 #   changes -> each job's checkout: decides when it runs again
@@ -35,7 +35,9 @@
 #
 # Every job runs on a Lambda MicroVM runner (microvm-amd64-*), one VM per
 # job: the image is amd64, like GitHub's ubuntu-latest that the old CI ran
-# on. Every job takes `medium`; e2e alone takes `large`.
+# on. Every job takes `medium`, except e2e: the export root needs `ci`'s
+# sudo, and a MicroVM job runs with no_new_privs set, so setuid sudo can't
+# gain root there. e2e stays on the k8s `linux-amd64-xlarge` runner.
 type: workflow
 stages:
   - image
@@ -459,7 +461,7 @@ jobs:
   # overlayfs. scripts/rwx-export-root.sh, which upstream runs on RWX, builds
   # such a root in a private mount namespace and chroots into it. That needs
   # CAP_SYS_ADMIN and CAP_SYS_CHROOT, which only a `dockerd: true` job's
-  # (privileged) pod has. One large MicroVM job (a VM of its own) builds
+  # (privileged) pod has. One xlarge job (16 vCPU, a node of its own) builds
   # and runs the suite with one test per CPU, as upstream's four 4-vCPU
   # shards do between them; see scripts/pipemesh-e2e.sh.
   e2e:
@@ -468,7 +470,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: linux-amd64-xlarge
     dockerd: true
     timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml

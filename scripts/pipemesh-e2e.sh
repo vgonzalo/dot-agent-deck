@@ -4,7 +4,7 @@
 #
 #   scripts/pipemesh-e2e.sh
 #
-# One job on a large MicroVM runner (a VM of its own): it builds the
+# One job on an xlarge runner (16 vCPU, a node of its own): it builds the
 # e2e test binaries in place and runs lane 1 with one test per CPU, then the
 # version test alone, as scripts/e2e-shard.sh's shards do between them (the
 # filters are that script's). Upstream's four shards are 4-vCPU machines; a
