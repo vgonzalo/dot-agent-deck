@@ -35,7 +35,7 @@
 #
 # Every job runs on a Lambda MicroVM runner (microvm-amd64-*), one VM per
 # job: the image is amd64, like GitHub's ubuntu-latest that the old CI ran
-# on. Every job takes `medium`; e2e alone takes `large`.
+# on. Every job takes `large` (16 vCPU / 32 GB, the whole VM).
 type: workflow
 stages:
   - image
@@ -48,7 +48,7 @@ jobs:
   ci_image:
     job_type: build
     stage: image
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout:
       - .pipemesh/ci-image
     script: echo "building the CI toolchain image from .pipemesh/ci-image"
@@ -64,7 +64,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout:
       - "**/*.rs"
       - "**/Cargo.toml"
@@ -78,7 +78,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: clippy-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -98,7 +98,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout: !include .pipemesh/checkout-release.yaml
     cache:
       key: release-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -122,7 +122,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
       key: test-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -168,7 +168,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout: true
     cache:
       key: xtask-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -195,7 +195,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout:
       - pi-extension
     cache:
@@ -215,7 +215,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     timeout_seconds: 2700
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
@@ -247,7 +247,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: windows-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -279,7 +279,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout:
       - Cargo.toml
       - Cargo.lock
@@ -309,7 +309,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     before_script: !include .pipemesh/nix-install.yaml
     script: nix flake check -L --all-systems
 
@@ -323,7 +323,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout:
       - devbox.json
       - devbox.lock
@@ -350,7 +350,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     checkout:
       - desktop
       - tests/fixtures
@@ -377,7 +377,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     timeout_seconds: 2700
     checkout:
       - desktop
@@ -402,7 +402,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: microvm-amd64-large
     timeout_seconds: 2700
     checkout:
       - Cargo.toml
@@ -465,7 +465,7 @@ jobs:
   # but as root from the start: a MicroVM job has no_new_privs set, so the
   # sudo that script needs can't gain root. That needs CAP_SYS_ADMIN and
   # CAP_SYS_CHROOT, which only a `dockerd: true` (privileged) job has. One
-  # large job (8 vCPU, a VM of its own) builds and runs the suite with one
+  # large job (16 vCPU, a VM of its own) builds and runs the suite with one
   # test per CPU, as upstream's four 4-vCPU shards do between them.
   e2e:
     job_type: build
@@ -494,8 +494,8 @@ jobs:
       # 43 of 52 GiB (run 22).
       CARGO_PROFILE_DEV_DEBUG: "0"
       DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
-      # One test per CPU the VM's job gets (large: 8).
-      NEXTEST_TEST_THREADS: "8"
+      # One test per CPU the VM's job gets (large: 16).
+      NEXTEST_TEST_THREADS: "16"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
