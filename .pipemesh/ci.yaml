@@ -148,6 +148,8 @@ jobs:
       # seccomp filter refuses (the code calls it best effort); GitHub's
       # VMs have no filter. The line below shows the filter in the log.
       grep Seccomp: /proc/self/status
+      # SO_PEERPIDFD on a MicroVM's 6.1 kernel (scripts/pipemesh-peerpidfd.c).
+      scripts/pipemesh-peerpidfd.sh
       as-ci cargo nextest run --workspace \
         --exclude xtask-cross-version --exclude xtask-docs --exclude xtask-linkage-check \
         --exclude xtask-screenshots --exclude xtask-site --exclude spec \
@@ -232,6 +234,8 @@ jobs:
       # lookup fails, and the job would go on with no version.
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
+      # SO_PEERPIDFD on a MicroVM's 6.1 kernel (scripts/pipemesh-peerpidfd.c).
+      scripts/pipemesh-peerpidfd.sh
       # As an ordinary user, without the umask-flip test; see `test`.
       as-ci scripts/test-release-lib.sh \
         -E 'not test(=platform::fsperm::unix::tests::a_socket_umask_flip_does_not_reach_another_threads_directories)'
@@ -496,6 +500,8 @@ jobs:
     script: |
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
+      # SO_PEERPIDFD on a MicroVM's 6.1 kernel (scripts/pipemesh-peerpidfd.c).
+      scripts/pipemesh-peerpidfd.sh
       scripts/pipemesh-e2e.sh
     after_script: !include .pipemesh/rust-trim.yaml
 
