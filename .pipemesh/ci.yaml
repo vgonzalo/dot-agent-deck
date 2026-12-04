@@ -35,7 +35,8 @@
 #
 # Every job runs on a Lambda MicroVM runner (microvm-amd64-*), one VM per
 # job: the image is amd64, like GitHub's ubuntu-latest that the old CI ran
-# on. Every job takes `large` (16 vCPU / 32 GB, the whole VM).
+# on. The jobs that compile or run the suites take `large` (16 vCPU / 32 GB,
+# the whole VM); the short ones `medium` (8 / 16) or `small` (4 / 8).
 type: workflow
 stages:
   - image
@@ -64,7 +65,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: microvm-amd64-small
     checkout:
       - "**/*.rs"
       - "**/Cargo.toml"
@@ -168,7 +169,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: microvm-amd64-medium
     checkout: true
     cache:
       key: xtask-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -195,7 +196,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: microvm-amd64-small
     checkout:
       - pi-extension
     cache:
@@ -279,7 +280,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: microvm-amd64-small
     checkout:
       - Cargo.toml
       - Cargo.lock
@@ -323,7 +324,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: microvm-amd64-medium
     checkout:
       - devbox.json
       - devbox.lock
@@ -350,7 +351,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: microvm-amd64-medium
     checkout:
       - desktop
       - tests/fixtures
