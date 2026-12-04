@@ -310,8 +310,10 @@ jobs:
     before_script: !include .pipemesh/nix-install.yaml
     script: nix flake check -L --all-systems
 
-  # Checks out everything: check-pin-lockstep.sh compares pins across the
-  # workflows, .rwx/, renovate.json, devbox.json and more.
+  # check-pin-lockstep.sh compares devbox.json's pins with the workflows'
+  # and .rwx/'s; `devbox run` installs devbox.json from devbox.lock, with
+  # the two local flakes it names (gcloud/, tauri-deps/); the smoke script
+  # runs devbox-check-gtk.sh beside it.
   devbox:
     job_type: build
     stage: rust
@@ -319,6 +321,16 @@ jobs:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
     runner: linux-amd64-large
+    checkout:
+      - devbox.json
+      - devbox.lock
+      - gcloud
+      - tauri-deps
+      - .github/workflows
+      - .rwx
+      - scripts/check-pin-lockstep.sh
+      - scripts/devbox-smoke.sh
+      - scripts/devbox-check-gtk.sh
     before_script: !include .pipemesh/nix-install.yaml
     script: |
       scripts/check-pin-lockstep.sh
