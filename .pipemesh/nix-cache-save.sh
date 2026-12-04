@@ -19,8 +19,12 @@ dir=$PWD/.nix-cache
 new=$PWD/.nix-cache.new
 list=$(mktemp)
 rm -rf "$new"
+# Nix 2.36 deprecates `--json` without a format; older releases have no flag.
+# The jq below reads either shape (an array, or an object keyed by path).
+json=(--json)
+if nix path-info --help 2>/dev/null | grep -q -- --json-format; then json+=(--json-format 1); fi
 {
-  nix path-info --all --json | jq -r '
+  nix path-info --all "${json[@]}" | jq -r '
     if type == "array" then .[] | select(.ultimate == true) | .path
     else to_entries[] | select(.value.ultimate == true) | .key end'
   if [ -d "$dir" ]; then
