@@ -10,7 +10,7 @@
 #     -> Pipemesh jobs below, on amd64 runners, in the ci_image toolchain image
 #   test -> `test` (root and desktop crates), `xtask` (the xtask crates and
 #     `cargo xtask linkage-check`, which build-release ran), `pi_extension`
-#   e2e-build, e2e, e2e-deterministic -> `e2e` (one xlarge job)
+#   e2e-build, e2e, e2e-deterministic -> `e2e` (one large MicroVM job)
 #   cross-version -> `cross_version` (pipemesh-cross-version.yml on Actions)
 #   aarch64-crossbuild-check.yml -> `aarch64_crossbuild` (same file, dispatched)
 #   changes -> each job's checkout: decides when it runs again
@@ -33,10 +33,9 @@
 # entry cap is refused with a warning, never a failure. Pull requests save
 # into their own namespace, promoted when they merge.
 #
-# Every job that runs in ci_image names a linux-amd64-* runner: the image
-# is amd64, like GitHub's ubuntu-latest that the old CI ran on. The jobs
-# that compile or run the suites take `large`; ci_image stays `medium`,
-# fmt and pi_extension `small`.
+# Every job runs on a Lambda MicroVM runner (microvm-amd64-*), one VM per
+# job: the image is amd64, like GitHub's ubuntu-latest that the old CI ran
+# on. Every job takes `medium`; e2e alone takes `large`.
 type: workflow
 stages:
   - image
@@ -49,7 +48,7 @@ jobs:
   ci_image:
     job_type: build
     stage: image
-    runner: linux-amd64-medium
+    runner: microvm-amd64-medium
     checkout:
       - .pipemesh/ci-image
     script: echo "building the CI toolchain image from .pipemesh/ci-image"
@@ -65,7 +64,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-small
+    runner: microvm-amd64-medium
     checkout:
       - "**/*.rs"
       - "**/Cargo.toml"
@@ -79,7 +78,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: clippy-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -99,7 +98,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     checkout: !include .pipemesh/checkout-release.yaml
     cache:
       key: release-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -123,7 +122,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
       key: test-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -167,7 +166,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     checkout: true
     cache:
       key: xtask-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -194,7 +193,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-small
+    runner: microvm-amd64-medium
     checkout:
       - pi-extension
     cache:
@@ -214,7 +213,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     timeout_seconds: 2700
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
@@ -244,7 +243,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: windows-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -276,7 +275,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     checkout:
       - Cargo.toml
       - Cargo.lock
@@ -306,7 +305,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     before_script: !include .pipemesh/nix-install.yaml
     script: nix flake check -L --all-systems
 
@@ -320,7 +319,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     checkout:
       - devbox.json
       - devbox.lock
@@ -347,7 +346,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     checkout:
       - desktop
       - tests/fixtures
@@ -374,7 +373,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     timeout_seconds: 2700
     checkout:
       - desktop
@@ -399,7 +398,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-large
+    runner: microvm-amd64-medium
     timeout_seconds: 2700
     checkout:
       - Cargo.toml
@@ -460,7 +459,7 @@ jobs:
   # overlayfs. scripts/rwx-export-root.sh, which upstream runs on RWX, builds
   # such a root in a private mount namespace and chroots into it. That needs
   # CAP_SYS_ADMIN and CAP_SYS_CHROOT, which only a `dockerd: true` job's
-  # (privileged) pod has. One xlarge job (16 vCPU, a node of its own) builds
+  # (privileged) pod has. One large MicroVM job (a VM of its own) builds
   # and runs the suite with one test per CPU, as upstream's four 4-vCPU
   # shards do between them; see scripts/pipemesh-e2e.sh.
   e2e:
@@ -469,7 +468,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: linux-amd64-xlarge
+    runner: microvm-amd64-large
     dockerd: true
     timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml
