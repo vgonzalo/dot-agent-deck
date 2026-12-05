@@ -310,7 +310,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: fly-amd64-medium
+    runner: fly-amd64-large
     # What the check builds here (crate sources, the dependency build, the
     # binary), as a binary cache the next run substitutes from
     # (.pipemesh/nix-cache-save.sh). The binary depends on the sources; the
