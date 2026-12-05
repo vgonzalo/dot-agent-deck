@@ -3,7 +3,7 @@
 # in the workspace (.nix-cache), which the job's cache saves and the next
 # run reads as an extra substituter (.pipemesh/nix-install.yaml). What
 # cache.nixos.org serves (toolchains, nixpkgs) isn't kept: it downloads
-# faster than a cache entry would restore it, and leaving it out keeps the
+# faster than a cache entry would restore it; leaving it out keeps the
 # entry under Pipemesh's 2 GiB cap. The locally built paths are the crate
 # sources, the dependency build and the binary: most of the job's time.
 #
