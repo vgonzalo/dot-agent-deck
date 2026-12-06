@@ -65,7 +65,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-small
+    runner: c8a-medium
     checkout:
       - "**/*.rs"
       - "**/Cargo.toml"
@@ -79,7 +79,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: c8a-large
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: clippy-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -99,7 +99,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: c8a-large
     checkout: !include .pipemesh/checkout-release.yaml
     cache:
       key: release-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -123,7 +123,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: c8a-large
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
       key: test-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -169,7 +169,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: c8a-medium
     checkout: true
     cache:
       key: xtask-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -196,7 +196,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-small
+    runner: c8a-medium
     checkout:
       - pi-extension
     cache:
@@ -216,7 +216,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: c8a-large
     timeout_seconds: 2700
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
@@ -248,7 +248,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: c8a-large
     checkout: !include .pipemesh/checkout-compile.yaml
     cache:
       key: windows-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
@@ -280,7 +280,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-small
+    runner: c8a-medium
     checkout:
       - Cargo.toml
       - Cargo.lock
@@ -310,7 +310,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: c8a-medium
     # What the check builds here (crate sources, the dependency build, the
     # binary), as a binary cache the next run substitutes from
     # (.pipemesh/nix-cache-save.sh). The binary depends on the sources; the
@@ -336,7 +336,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: c8a-medium
     checkout:
       - devbox.json
       - devbox.lock
@@ -373,7 +373,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: c8a-medium
     checkout:
       - desktop
       - tests/fixtures
@@ -400,7 +400,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: c8a-large
     timeout_seconds: 2700
     checkout:
       - desktop
@@ -425,7 +425,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-medium
+    runner: c8a-medium
     timeout_seconds: 2700
     checkout:
       - Cargo.toml
@@ -496,7 +496,7 @@ jobs:
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
-    runner: microvm-amd64-large
+    runner: c8a-large
     dockerd: true
     timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml
