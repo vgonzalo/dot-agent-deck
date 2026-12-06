@@ -1,0 +1,40 @@
+# What `e2e` and `release_lib` read: checkout-test.yaml without the
+# changelog (CHANGELOG.md, changelog.d). The one test that reads it,
+# tests/assemble_changelog.rs, runs in `test`; e2e runs only the e2e
+# binaries and release_lib only the library's tests, so a changelog-only
+# commit (every release's) reuses both. Keep the rest in step with
+# checkout-test.yaml. Plain data: no type:.
+- Cargo.toml
+- Cargo.lock
+- .cargo
+- .config
+- build.rs
+- build_version_resolve.rs
+- src
+- assets
+- pi-extension
+- examples
+- xtask
+- tests
+- desktop/src-tauri
+- desktop/src
+- vendor
+- docs
+- site
+- prds
+- audit
+- scripts
+- clippy.toml
+- .dot-agent-deck.toml
+- .dot-agent-deck
+- .claude
+- .agents
+- .pi
+- .rwx
+- .gitignore
+- .gitattributes
+- opencode.json
+- devbox.json
+- AGENTS.md
+- CLAUDE.md
+- README.md

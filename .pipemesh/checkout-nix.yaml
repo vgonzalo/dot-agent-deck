@@ -1,0 +1,24 @@
+# What the `nix` job reads: flake.nix's `src` fileset (checkout-release.yaml
+# without the host linker scripts, which the flake replaces with `cc`), the
+# flake itself, and the script that saves its cache. The job copies these
+# into a folder of their own and checks that folder as a path flake: a git
+# flake reads every tracked file, which a sparse checkout leaves out. Keep
+# in step with flake.nix's `src`. Plain data: no type:.
+- flake.nix
+- flake.lock
+- .pipemesh/nix-cache-save.sh
+- Cargo.toml
+- Cargo.lock
+- .cargo
+- build.rs
+- build_version_resolve.rs
+- src
+- assets
+- pi-extension/src
+- examples
+- xtask
+- tests/common
+- desktop/src-tauri
+- vendor
+- docs/**/*.md
+- docs/published.toml

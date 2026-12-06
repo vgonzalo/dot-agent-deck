@@ -22,7 +22,9 @@
 # The Rust jobs share three tiers, each a superset of the one before:
 # checkout-release.yaml (building the root crate: flake.nix's own source
 # list), checkout-compile.yaml (the whole workspace with every target) and
-# checkout-test.yaml (plus what the tests open at run time). The checkout
+# checkout-test.yaml (plus what the tests open at run time; e2e and
+# release_lib take checkout-binary-tests.yaml, the same without the
+# changelog). The nix job takes checkout-nix.yaml. The checkout
 # is enforced: a file a job reads but does not list is not there, and the
 # job fails on it — extend the tier, never fall back to `true`.
 #
@@ -218,7 +220,7 @@ jobs:
     image: !env TOOLCHAIN_IMAGE
     runner: microvm-amd64-large
     timeout_seconds: 2700
-    checkout: !include .pipemesh/checkout-test.yaml
+    checkout: !include .pipemesh/checkout-binary-tests.yaml
     cache:
       key: release-lib-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
       restore_keys:
@@ -302,8 +304,10 @@ jobs:
       cargo audit
       scripts/audit-vendored-upstream.sh
 
-  # Checks out everything: Nix evaluates this repository as a git flake,
-  # and a sparse working tree would leave tracked files it reads missing.
+  # Checks out flake.nix's own inputs (checkout-nix.yaml) and checks them as
+  # a path flake from a copy: a git flake reads every tracked file, which
+  # the sparse working tree leaves out. A path flake has no revision, so
+  # the binary's build id ends in -gunknown.
   nix:
     job_type: build
     stage: rust
@@ -311,6 +315,7 @@ jobs:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
     runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-nix.yaml
     # What the check builds here (crate sources, the dependency build, the
     # binary), as a binary cache the next run substitutes from
     # (.pipemesh/nix-cache-save.sh). The binary depends on the sources; the
@@ -323,7 +328,13 @@ jobs:
         - .nix-cache
     before_script: !include .pipemesh/nix-install.yaml
     script: |
-      nix flake check -L --all-systems
+      src=$(mktemp -d)
+      # Every checked-out path the flake reads (checkout-nix.yaml); the
+      # glob-free entries are directories or files, docs/ as it is.
+      cp -a --parents flake.nix flake.lock Cargo.toml Cargo.lock .cargo build.rs \
+        build_version_resolve.rs src assets pi-extension/src examples xtask \
+        tests/common desktop/src-tauri vendor docs "$src"/
+      nix flake check -L --all-systems "path:$src"
       .pipemesh/nix-cache-save.sh
 
   # check-pin-lockstep.sh compares devbox.json's pins with the workflows'
@@ -499,7 +510,7 @@ jobs:
     runner: microvm-amd64-large
     dockerd: true
     timeout_seconds: 3600
-    checkout: !include .pipemesh/checkout-test.yaml
+    checkout: !include .pipemesh/checkout-binary-tests.yaml
     # The compiled tests and the pinned OpenCode installs.
     cache:
       key: e2e-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
