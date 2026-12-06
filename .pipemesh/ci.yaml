@@ -162,9 +162,11 @@ jobs:
   # workflows, renovate.json, the docs and CLAUDE.md against each other,
   # and `cargo xtask linkage-check` checks the catalog against the tests.
   # They read the whole repository by design, so they run on every commit;
-  # the crates are small, and the cache keeps their dependencies.
+  # the crates are small, and the cache keeps their dependencies. A task,
+  # not a build: linkage-check runs git on the repository (ls-files,
+  # rev-parse), and only a task's workspace has .git (DESIGN-V156).
   xtask:
-    job_type: build
+    job_type: task
     stage: rust
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
