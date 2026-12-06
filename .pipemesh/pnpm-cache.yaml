@@ -1,5 +1,7 @@
-# The pnpm store for the desktop/ jobs (they set npm_config_store_dir to
-# .pnpm-store). Plain data: no type:. Main saves, pull requests restore.
+# The pnpm store for the desktop/ jobs (they set pnpm_config_store_dir to
+# .pnpm-store; pnpm 12 ignores npm_config_store_dir and used its default
+# store outside the workspace, so nothing was saved). Plain data: no type:.
+# Main saves, pull requests restore.
 key: pnpm-${checksum:desktop/pnpm-lock.yaml}
 restore_keys:
   - pnpm-

@@ -78,6 +78,14 @@ RUN curl -fsSL --retry 5 "https://github.com/go-task/task/releases/download/v${T
       | tar -xz -C /usr/local/bin task \
  && task --version
 
+# cargo-audit for the `security` job, built here once instead of by
+# `cargo install` in every run of it (47 s each). --locked builds the
+# release's own Cargo.lock; crates.io checks the crate's checksum.
+ARG CARGO_AUDIT_VERSION=0.23.0
+RUN cargo install cargo-audit --locked --version "${CARGO_AUDIT_VERSION}" \
+ && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git" \
+ && cargo audit --version
+
 # The `ci` user the test jobs run as (as-ci, beside this file): an ordinary
 # account, as GitHub's `runner` was. Ubuntu's image already has `ubuntu`
 # at uid 1000.

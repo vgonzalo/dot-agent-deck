@@ -297,8 +297,8 @@ jobs:
         - .cargo-home/registry
         - .cargo-home/git
     before_script: !include .pipemesh/rust-env.yaml
+    # cargo-audit comes from the image (.pipemesh/ci-image/Dockerfile).
     script: |
-      cargo install cargo-audit --locked
       cargo audit
       scripts/audit-vendored-upstream.sh
 
@@ -347,10 +347,20 @@ jobs:
       - scripts/check-pin-lockstep.sh
       - scripts/devbox-smoke.sh
       - scripts/devbox-check-gtk.sh
+    # The devbox release .rwx/ci.yml's `devbox` task installs, checked
+    # against the same SHA-256: renovate.json's jetify-com/devbox manager
+    # moves both pins in one PR. Pinned, not get.jetify.com's latest,
+    # because the job is reused until its checked-out files change: a new
+    # devbox release must arrive as a change here, not unseen.
+    env:
+      DEVBOX_USE_VERSION: 0.23.0
     before_script: !include .pipemesh/nix-install.yaml
     script: |
       scripts/check-pin-lockstep.sh
-      curl -fsSL --retry 5 https://get.jetify.com/devbox | bash -s -- -f
+      curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 -o /tmp/devbox.tar.gz \
+        "https://github.com/jetify-com/devbox/releases/download/${DEVBOX_USE_VERSION}/devbox_${DEVBOX_USE_VERSION}_linux_amd64.tar.gz"
+      echo "c6a853f6b7b4bb3d575299528459a534d5a70fa5ff84210c39dfc1899c32a108  /tmp/devbox.tar.gz" | sha256sum -c -
+      tar -xzf /tmp/devbox.tar.gz -C /usr/local/bin devbox
       devbox run -- bash scripts/devbox-smoke.sh
 
   # desktop/, the shared fixtures its tests import (tests/fixtures), and
@@ -372,7 +382,7 @@ jobs:
       - docs/desktop/voice.md
     cache: !include .pipemesh/pnpm-cache.yaml
     script: |
-      export npm_config_store_dir="$PWD/.pnpm-store"
+      export pnpm_config_store_dir="$PWD/.pnpm-store"
       cd desktop
       pnpm install --frozen-lockfile
       pnpm test
@@ -397,7 +407,7 @@ jobs:
       - tests/fixtures
     cache: !include .pipemesh/pnpm-cache.yaml
     script: |
-      export npm_config_store_dir="$PWD/.pnpm-store"
+      export pnpm_config_store_dir="$PWD/.pnpm-store"
       cd desktop
       pnpm install --frozen-lockfile
       # Browser revisions are pinned by the lockfile's @playwright/test;
@@ -455,7 +465,7 @@ jobs:
       # lookup fails, and the job would go on with no version.
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
-      export npm_config_store_dir="$PWD/.pnpm-store"
+      export pnpm_config_store_dir="$PWD/.pnpm-store"
       # Everything as an ordinary user (see `test`): the driver tests open a
       # shell in the app and wait for its prompt, which root's isn't.
       as-ci bash -euo pipefail <<'EOS'
