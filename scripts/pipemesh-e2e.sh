@@ -4,6 +4,11 @@
 #
 #   scripts/pipemesh-e2e.sh
 #
+# PIPEMESH_E2E_PART picks a part of it (default `all`, the whole run below):
+# `build` installs the pinned OpenCode and builds the test binaries only (the
+# e2e_build job); `1`-`4` or `version` runs that shard of
+# scripts/e2e-shard.sh from a workspace `build` left (the e2e_<shard> jobs).
+#
 # One job builds the e2e test binaries in place and runs lane 1 with one test
 # per CPU (NEXTEST_TEST_THREADS), then the version test alone, as
 # scripts/e2e-shard.sh's shards do between them (the filters are that
@@ -68,7 +73,14 @@ case ${PIPEMESH_E2E_STAGE:-main} in
 main)
   [ $# -eq 0 ] || die "usage: $0"
   [ "$(id -u)" = 0 ] || die "run as root (it drops to \`ci\` for the tests)"
+  part=${PIPEMESH_E2E_PART:-all}
+  case $part in
+  all | build | 1 | 2 | 3 | 4 | version) ;;
+  *) die "unknown PIPEMESH_E2E_PART: $part (expected all, build, 1-4 or version)" ;;
+  esac
 
+  # The export root, which only a run of the tests needs.
+  if [ "$part" != build ]; then
   base=${DAD_EXPORT_ROOT_BASE:-}
   if [ -z "$base" ]; then
     for candidate in "$PWD/.export-root" /cache/dad-export-root; do
@@ -91,6 +103,7 @@ main)
   *) die "$base is on $(stat -f -c %T "$base"), not a disk-backed filesystem the export path rule accepts" ;;
   esac
   echo "pipemesh-e2e: export roots in $base ($(stat -f -c %T "$base"))"
+  fi
 
   # The pinned OpenCode installs (about a minute of npm) come from the job's
   # cache, `.opencode-cache` in the workspace. The installer leaves a prefix
@@ -116,6 +129,18 @@ main)
   }
 
   as-ci cargo nextest run --workspace --features e2e --no-run
+  case $part in
+  build)
+    du -sh target/* target/debug/* 2>/dev/null | sort -h | tail -12
+    exit 0
+    ;;
+  1 | 2 | 3 | 4 | version)
+    PIPEMESH_E2E_STAGE=mount DAD_EXPORT_ROOT_BASE="$base" DAD_EXPORT_ROOT_CWD="$PWD" \
+      unshare --mount --propagation private -- "$script" \
+      scripts/e2e-shard.sh "$part" cargo nextest run --workspace --features e2e --retries 1
+    exit 0
+    ;;
+  esac
   run -E "($lane1) & not $version"
   # Alone, so its nested build may use every core (scripts/e2e-shard.sh).
   export DAD_E2E_NESTED_BUILD_JOBS=all

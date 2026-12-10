@@ -10,7 +10,7 @@
 #     -> Pipemesh jobs below, on amd64 runners, in the ci_image toolchain image
 #   test -> `test` (root and desktop crates), `xtask` (the xtask crates and
 #     `cargo xtask linkage-check`, which build-release ran), `pi_extension`
-#   e2e-build, e2e, e2e-deterministic -> `e2e` (one large job)
+#   e2e-build, e2e, e2e-deterministic -> `e2e_build` and its five shards
 #   cross-version -> `cross_version` (pipemesh-cross-version.yml on Actions)
 #   aarch64-crossbuild-check.yml -> `aarch64_crossbuild` (same file, dispatched)
 #   changes -> each job's checkout: decides when it runs again
@@ -489,46 +489,148 @@ jobs:
   # namespace and chroots into it, as scripts/rwx-export-root.sh does on RWX,
   # but as root from the start: a MicroVM job has no_new_privs set, so the
   # sudo that script needs can't gain root. That needs CAP_SYS_ADMIN and
-  # CAP_SYS_CHROOT, which only a `dockerd: true` (privileged) job has. One
-  # large job (16 vCPU, a VM of its own) builds and runs the suite with one
-  # test per CPU, as upstream's four 4-vCPU shards do between them.
-  e2e:
+  # CAP_SYS_CHROOT, which only a `dockerd: true` (privileged) job has.
+  #
+  # Split as upstream splits it: e2e_build compiles the e2e test binaries and
+  # the pinned OpenCode installs, and five shards start from its workspace
+  # (`workspace: e2e_build`: target/, .cargo-home and .opencode-cache
+  # included, in its image) and run scripts/e2e-shard.sh's selection, lane 1
+  # in four `count` partitions plus the version test alone.
+  #
+  # The workspace is archived after after_script, so the build keeps its
+  # target/ whole for the shards and trims a hard-linked copy for its cache
+  # (.cache-target, restored as target/ on the next run); tar keeps the hard
+  # links, so the copy adds no bytes to the workspace.
+  e2e_build:
     job_type: build
     stage: vm
     consumes:
       TOOLCHAIN_IMAGE: ci_image/ci_image
     image: !env TOOLCHAIN_IMAGE
     runner: microvm-amd64-large
-    dockerd: true
     timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml
-    # The compiled tests and the pinned OpenCode installs.
     cache:
-      key: e2e-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
+      key: e2e-build-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
       restore_keys:
-        - e2e-
+        - e2e-build-
       paths:
         - .cargo-home/registry
         - .cargo-home/git
-        - target
+        - .cache-target
         - .opencode-cache
     env:
       # No debug info: with the `test` job's line tables (to share its
       # compiled dependencies) the build was no faster from its cache (2m26s
       # against 2m17s cold), target/debug reached 30 GB and the job's memory
-      # 43 of 52 GiB (run 22).
+      # 43 of 52 GiB (run 22). The shards set it too, so cargo finds the
+      # build fresh.
       CARGO_PROFILE_DEV_DEBUG: "0"
       DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
-      # One test per CPU the VM's job gets (large: 16).
-      NEXTEST_TEST_THREADS: "16"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      if [ -d .cache-target ] && [ ! -e target ]; then mv .cache-target target; fi
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      PIPEMESH_E2E_PART=build scripts/pipemesh-e2e.sh
+    after_script:
+      - rm -rf .cache-target && cp -al target .cache-target
+      - export CARGO_TARGET_DIR="$PWD/.cache-target"
+      - cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name' | sed 's/^/-p /' | xargs cargo clean -q || true
+      - rm -rf .cache-target/*/incremental .cache-target/*/*/incremental
+      - unset CARGO_TARGET_DIR
+      - du -sh target .cache-target .cargo-home 2>/dev/null || true
+
+  # One shard each, a medium VM (8 vCPU) with one test per CPU.
+  e2e_1:
+    job_type: build
+    stage: vm
+    workspace: e2e_build
+    runner: microvm-amd64-medium
+    dockerd: true
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
       DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
       export DAD_VERSION
-      # SO_PEERPIDFD on a MicroVM's 6.1 kernel (scripts/pipemesh-peerpidfd.c).
       scripts/pipemesh-peerpidfd.sh
-      scripts/pipemesh-e2e.sh
-    after_script: !include .pipemesh/rust-trim.yaml
+      PIPEMESH_E2E_PART=1 scripts/pipemesh-e2e.sh
+
+  e2e_2:
+    job_type: build
+    stage: vm
+    workspace: e2e_build
+    runner: microvm-amd64-medium
+    dockerd: true
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=2 scripts/pipemesh-e2e.sh
+
+  e2e_3:
+    job_type: build
+    stage: vm
+    workspace: e2e_build
+    runner: microvm-amd64-medium
+    dockerd: true
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=3 scripts/pipemesh-e2e.sh
+
+  e2e_4:
+    job_type: build
+    stage: vm
+    workspace: e2e_build
+    runner: microvm-amd64-medium
+    dockerd: true
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=4 scripts/pipemesh-e2e.sh
+
+  e2e_version:
+    job_type: build
+    stage: vm
+    workspace: e2e_build
+    runner: microvm-amd64-medium
+    dockerd: true
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=version scripts/pipemesh-e2e.sh
 
   # Needs a VM (bubblewrap + a host sysctl). Runs only when a file the
   # binary is built from changed: the list scripts/ci-changes.sh calls
