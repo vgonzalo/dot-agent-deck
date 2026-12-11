@@ -701,3 +701,70 @@ jobs:
       - scripts/link-gate.sh
       - scripts/build-gate.sh
     github_actions: aarch64-crossbuild-check.yml
+
+  # A throwaway probe (not to merge): how fast this runner moves e2e_build's
+  # archive to and from the store, one connection against several.
+  probe_transfer:
+    job_type: task
+    stage: vm
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout: false
+    timeout_seconds: 1800
+    # upload-url signs only a declared key; the job's own exit upload of it
+    # is one more sample of a single PUT.
+    produces:
+      probe: probe.bin
+    script: |
+      set -u
+      ms() { date +%s%3N; }
+      f=/tmp/probe.bin
+      cp "$E2E_ARCHIVE" "$f"; cp "$E2E_ARCHIVE" probe.bin
+      size=$(stat -c %s "$f")
+      want=$(sha256sum < "$f" | cut -d' ' -f1)
+      echo "[probe] archive: $size bytes, $(nproc) cpus; disk: $(df -h /tmp | tail -1)"
+      url=$(awk -F'\t' '$1=="E2E_ARCHIVE"{print $5}' "$PIPEMESH_TMP/inputs.tsv")
+      down() {
+        n=$1; chunk=$(( (size + n - 1) / n )); t0=$(ms); i=0
+        while [ "$i" -lt "$n" ]; do
+          s=$((i * chunk)); e=$((s + chunk - 1)); [ "$e" -lt "$size" ] || e=$((size - 1))
+          curl -sS -r "$s-$e" -o "/tmp/d.$i" "$url" &
+          i=$((i + 1))
+        done
+        wait; t1=$(ms)
+        got=$(i=0; while [ "$i" -lt "$n" ]; do cat "/tmp/d.$i"; i=$((i + 1)); done | sha256sum | cut -d' ' -f1)
+        rm -f /tmp/d.*
+        echo "[probe] download, $n connection(s): $((t1 - t0)) ms, $(( size / 1048576 * 1000 / (t1 - t0 + 1) )) MiB/s, sha256 $([ "$got" = "$want" ] && echo ok || echo WRONG)"
+      }
+      down 1; down 4; down 8; down 16; down 1
+      base="$PIPEMESH_ARTIFACTS_URL/upload-url?key=probe&filename=probe.tar.zst&size=$size"
+      # One PUT, as the bootstrap sends an archive under 5 GB.
+      pipemesh_upload_url "$f" "$base" /tmp/a1 || { echo "[probe] upload-url: $PIPEMESH_HTTP $(cat /tmp/a1)"; exit 1; }
+      t0=$(ms); pipemesh_upload_put "$f" /tmp/a1; rc=$?; t1=$(ms)
+      echo "[probe] upload, 1 PUT: $((t1 - t0)) ms, $(( size / 1048576 * 1000 / (t1 - t0 + 1) )) MiB/s (rc=$rc, HTTP $PIPEMESH_HTTP)"
+      # 64 MiB parts, n at a time.
+      up() {
+        n=$1; part=67108864
+        t0=$(ms)
+        PIPEMESH_SINGLE_PUT_MAX=0 PIPEMESH_PART_BYTES=$part pipemesh_upload_url "$f" "$base" /tmp/a2 || { echo "[probe] upload-url parts: $PIPEMESH_HTTP"; return; }
+        t1=$(ms); echo "[probe] part sha256s: $((t1 - t0)) ms"
+        i=0; t0=$(ms)
+        while IFS= read -r line; do
+          case "$line" in put$'\t'*) ;; *) continue ;; esac
+          (
+            IFS=$'\t' read -r -a fl <<< "$line"
+            hs=(); for h in "${fl[@]:2}"; do case "$h" in [Cc]ontent-[Ll]ength:*) ;; *) hs+=(-H "$h") ;; esac; done
+            dd if="$f" of="/tmp/u.$i" bs=1048576 skip=$((i * 64)) count=64 2>/dev/null
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT "${hs[@]}" --upload-file "/tmp/u.$i" "${fl[1]}")
+            rm -f "/tmp/u.$i"; [ "$code" = 200 ] || echo "[probe] part $i: HTTP $code"
+          ) &
+          i=$((i + 1))
+          while [ "$(jobs -rp | wc -l)" -ge "$n" ]; do wait -n; done
+        done < /tmp/a2
+        wait; t1=$(ms)
+        echo "[probe] upload, $i parts of 64 MiB, $n at a time: $((t1 - t0)) ms, $(( size / 1048576 * 1000 / (t1 - t0 + 1) )) MiB/s"
+      }
+      up 8; up 16
