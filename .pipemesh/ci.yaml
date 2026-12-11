@@ -491,16 +491,16 @@ jobs:
   # sudo that script needs can't gain root. That needs CAP_SYS_ADMIN and
   # CAP_SYS_CHROOT, which only a `dockerd: true` (privileged) job has.
   #
-  # Split as upstream splits it: e2e_build compiles the e2e test binaries and
-  # the pinned OpenCode installs, and five shards start from its workspace
-  # (`workspace: e2e_build`: target/, .cargo-home and .opencode-cache
-  # included, in its image) and run scripts/e2e-shard.sh's selection, lane 1
-  # in four `count` partitions plus the version test alone.
+  # Split as upstream splits it: e2e_build archives the e2e test binaries
+  # (`cargo nextest archive`, e2e.tar.zst) and installs the pinned OpenCode,
+  # and five shards start from its workspace (`workspace: e2e_build`: the
+  # archive, .cargo-home and .opencode-cache, in its image) and run
+  # scripts/e2e-shard.sh's selection from the archive, lane 1 in four `count`
+  # partitions plus the version test alone.
   #
-  # The workspace is archived after after_script, so the build keeps its
-  # target/ whole for the shards and trims a hard-linked copy for its cache
-  # (.cache-target, restored as target/ on the next run); tar keeps the hard
-  # links, so the copy adds no bytes to the workspace.
+  # target/ stays out of the workspace (after_script deletes it) and out of
+  # the cache: a warm target/ made the build no faster (3m00 against 3m28
+  # cold, runs 51-52) and moving its 10 GB cost minutes per run.
   e2e_build:
     job_type: build
     stage: vm
@@ -511,13 +511,12 @@ jobs:
     timeout_seconds: 3600
     checkout: !include .pipemesh/checkout-test.yaml
     cache:
-      key: e2e-build-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
+      key: e2e-build-v2-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
       restore_keys:
-        - e2e-build-
+        - e2e-build-v2-
       paths:
         - .cargo-home/registry
         - .cargo-home/git
-        - .cache-target
         - .opencode-cache
     env:
       # No debug info: with the `test` job's line tables (to share its
@@ -529,7 +528,6 @@ jobs:
       DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      if [ -d .cache-target ] && [ ! -e target ]; then mv .cache-target target; fi
       # The build's identity, written into the workspace for the shards:
       # cargo rebuilds when DAD_VERSION or DAD_BUILD_ID differ (build.rs),
       # and without .git build.rs can't make the `-g<sha>` part itself
@@ -540,16 +538,12 @@ jobs:
       . ./.dad-build-env
       PIPEMESH_E2E_PART=build scripts/pipemesh-e2e.sh
     after_script:
-      - rm -rf .cache-target && cp -al target .cache-target
-      - export CARGO_TARGET_DIR="$PWD/.cache-target"
-      - cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name' | sed 's/^/-p /' | xargs cargo clean -q || true
-      - rm -rf .cache-target/*/incremental .cache-target/*/*/incremental
-      - unset CARGO_TARGET_DIR
+      - rm -rf target
       # The npm cache of the OpenCode installs (Pipemesh keeps a workspace's
       # npm cache under .pipemesh-home/): the shards start from the installs
       # themselves, so it would only add about 650 MB to the workspace.
       - rm -rf .pipemesh-home/npm
-      - du -sh target .cache-target .cargo-home .opencode-cache .pipemesh-home 2>/dev/null || true
+      - du -sh e2e.tar.zst .cargo-home .opencode-cache .pipemesh-home 2>/dev/null || true
 
   # One shard each, a medium VM (8 vCPU) with one test per CPU.
   e2e_1:
