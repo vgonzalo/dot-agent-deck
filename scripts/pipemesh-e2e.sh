@@ -7,8 +7,8 @@
 # PIPEMESH_E2E_PART picks a part of it (default `all`, the whole run below):
 # `build` installs the pinned OpenCode and archives the test binaries
 # (e2e.tar.zst, the e2e_build job); `1`-`4` or `version` runs that shard of
-# scripts/e2e-shard.sh from that archive, in the workspace `build` left (the
-# e2e_<shard> jobs).
+# scripts/e2e-shard.sh from that archive (E2E_ARCHIVE, else e2e.tar.zst;
+# the e2e_<shard> jobs).
 #
 # One job builds the e2e test binaries in place and runs lane 1 with one test
 # per CPU (NEXTEST_TEST_THREADS), then the version test alone, as
@@ -116,8 +116,13 @@ main)
   if [ -d "$cache" ]; then cp -a "$cache/." "$installs/"; fi
   chown -R ci:ci "$(dirname "$(dirname "$installs")")"
   as-ci scripts/install-pinned-opencode.sh
-  rm -rf "$cache" && mkdir -p "$cache"
-  cp -a "$installs/opencode-1" "$installs/opencode-2" "$cache/"
+  # Only a build saves them (its cache, the shards' artifact).
+  case $part in
+  build | all)
+    rm -rf "$cache" && mkdir -p "$cache"
+    cp -a "$installs/opencode-1" "$installs/opencode-2" "$cache/"
+    ;;
+  esac
 
   lane1='binary(/^e2e_/) | (package(dot-agent-deck) & test(/(^|::)e2e_only[a-z0-9_]*::/))'
   version='test(=version_001_injected_build_env_reaches_the_binary)'
@@ -144,7 +149,7 @@ main)
     # every runner clones into the same /builds/project.
     PIPEMESH_E2E_STAGE=mount DAD_EXPORT_ROOT_BASE="$base" DAD_EXPORT_ROOT_CWD="$PWD" \
       unshare --mount --propagation private -- "$script" \
-      scripts/e2e-shard.sh "$part" cargo nextest run --archive-file e2e.tar.zst \
+      scripts/e2e-shard.sh "$part" cargo nextest run --archive-file "${E2E_ARCHIVE:-e2e.tar.zst}" \
       --workspace-remap . --extract-to . --extract-overwrite --retries 1
     exit 0
     ;;

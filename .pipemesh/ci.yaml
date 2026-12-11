@@ -493,14 +493,17 @@ jobs:
   #
   # Split as upstream splits it: e2e_build archives the e2e test binaries
   # (`cargo nextest archive`, e2e.tar.zst) and installs the pinned OpenCode,
-  # and five shards start from its workspace (`workspace: e2e_build`: the
-  # archive, .cargo-home and .opencode-cache, in its image) and run
+  # and five shards consume the archive, the installs and the build's
+  # identity (.dad-build-env), check out the sources themselves and run
   # scripts/e2e-shard.sh's selection from the archive, lane 1 in four `count`
   # partitions plus the version test alone.
   #
-  # target/ stays out of the workspace (after_script deletes it) and out of
-  # the cache: a warm target/ made the build no faster (3m00 against 3m28
-  # cold, runs 51-52) and moving its 10 GB cost minutes per run.
+  # Artifacts, not `workspace: e2e_build`: the shards need three files and
+  # folders, not the build's folder, and a workspace moved all of it
+  # (2.9-3.6 GB, 3 min to save and 1.5-2 to land, runs 51-53).
+  #
+  # target/ stays out of the cache: a warm target/ made the build no faster
+  # (3m00 against 3m28 cold, runs 51-52).
   e2e_build:
     job_type: build
     stage: vm
@@ -528,7 +531,7 @@ jobs:
       DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      # The build's identity, written into the workspace for the shards:
+      # The build's identity, for the shards (its build_env artifact):
       # cargo rebuilds when DAD_VERSION or DAD_BUILD_ID differ (build.rs),
       # and without .git build.rs can't make the `-g<sha>` part itself
       # (e2e_hook_delivery's delivery_009 needs it).
@@ -537,20 +540,26 @@ jobs:
       printf 'export DAD_VERSION=%q DAD_BUILD_ID=%q\n' "$DAD_VERSION" "$DAD_BUILD_ID" > .dad-build-env
       . ./.dad-build-env
       PIPEMESH_E2E_PART=build scripts/pipemesh-e2e.sh
+    produces:
+      archive: e2e.tar.zst
+      opencode: .opencode-cache
+      build_env: .dad-build-env
     after_script:
       - rm -rf target
-      # The npm cache of the OpenCode installs (Pipemesh keeps a workspace's
-      # npm cache under .pipemesh-home/): the shards start from the installs
-      # themselves, so it would only add about 650 MB to the workspace.
-      - rm -rf .pipemesh-home/npm
-      - du -sh e2e.tar.zst .cargo-home .opencode-cache .pipemesh-home 2>/dev/null || true
+      - du -sh e2e.tar.zst .cargo-home .opencode-cache 2>/dev/null || true
 
   # One shard each, a medium VM (8 vCPU) with one test per CPU.
   e2e_1:
     job_type: build
     stage: vm
-    workspace: e2e_build
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
     runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
     dockerd: true
     timeout_seconds: 1800
     env:
@@ -559,15 +568,22 @@ jobs:
       NEXTEST_TEST_THREADS: "8"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      . ./.dad-build-env
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
       scripts/pipemesh-peerpidfd.sh
       PIPEMESH_E2E_PART=1 scripts/pipemesh-e2e.sh
 
   e2e_2:
     job_type: build
     stage: vm
-    workspace: e2e_build
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
     runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
     dockerd: true
     timeout_seconds: 1800
     env:
@@ -576,15 +592,22 @@ jobs:
       NEXTEST_TEST_THREADS: "8"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      . ./.dad-build-env
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
       scripts/pipemesh-peerpidfd.sh
       PIPEMESH_E2E_PART=2 scripts/pipemesh-e2e.sh
 
   e2e_3:
     job_type: build
     stage: vm
-    workspace: e2e_build
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
     runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
     dockerd: true
     timeout_seconds: 1800
     env:
@@ -593,15 +616,22 @@ jobs:
       NEXTEST_TEST_THREADS: "8"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      . ./.dad-build-env
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
       scripts/pipemesh-peerpidfd.sh
       PIPEMESH_E2E_PART=3 scripts/pipemesh-e2e.sh
 
   e2e_4:
     job_type: build
     stage: vm
-    workspace: e2e_build
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
     runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
     dockerd: true
     timeout_seconds: 1800
     env:
@@ -610,15 +640,22 @@ jobs:
       NEXTEST_TEST_THREADS: "8"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      . ./.dad-build-env
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
       scripts/pipemesh-peerpidfd.sh
       PIPEMESH_E2E_PART=4 scripts/pipemesh-e2e.sh
 
   e2e_version:
     job_type: build
     stage: vm
-    workspace: e2e_build
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
     runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
     dockerd: true
     timeout_seconds: 1800
     env:
@@ -627,7 +664,8 @@ jobs:
       NEXTEST_TEST_THREADS: "8"
     before_script: !include .pipemesh/rust-env.yaml
     script: |
-      . ./.dad-build-env
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
       scripts/pipemesh-peerpidfd.sh
       PIPEMESH_E2E_PART=version scripts/pipemesh-e2e.sh
 
