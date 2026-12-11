@@ -4,6 +4,12 @@
 #
 #   scripts/pipemesh-e2e.sh
 #
+# PIPEMESH_E2E_PART picks a part of it (default `all`, the whole run below):
+# `build` installs the pinned OpenCode and archives the test binaries
+# (e2e.tar.zst, the e2e_build job); `1`-`4` or `version` runs that shard of
+# scripts/e2e-shard.sh from that archive (E2E_ARCHIVE, else e2e.tar.zst;
+# the e2e_<shard> jobs).
+#
 # One job builds the e2e test binaries in place and runs lane 1 with one test
 # per CPU (NEXTEST_TEST_THREADS), then the version test alone, as
 # scripts/e2e-shard.sh's shards do between them (the filters are that
@@ -68,7 +74,14 @@ case ${PIPEMESH_E2E_STAGE:-main} in
 main)
   [ $# -eq 0 ] || die "usage: $0"
   [ "$(id -u)" = 0 ] || die "run as root (it drops to \`ci\` for the tests)"
+  part=${PIPEMESH_E2E_PART:-all}
+  case $part in
+  all | build | 1 | 2 | 3 | 4 | version) ;;
+  *) die "unknown PIPEMESH_E2E_PART: $part (expected all, build, 1-4 or version)" ;;
+  esac
 
+  # The export root, which only a run of the tests needs.
+  if [ "$part" != build ]; then
   base=${DAD_EXPORT_ROOT_BASE:-}
   if [ -z "$base" ]; then
     for candidate in "$PWD/.export-root" /cache/dad-export-root; do
@@ -91,6 +104,7 @@ main)
   *) die "$base is on $(stat -f -c %T "$base"), not a disk-backed filesystem the export path rule accepts" ;;
   esac
   echo "pipemesh-e2e: export roots in $base ($(stat -f -c %T "$base"))"
+  fi
 
   # The pinned OpenCode installs (about a minute of npm) come from the job's
   # cache, `.opencode-cache` in the workspace. The installer leaves a prefix
@@ -102,8 +116,13 @@ main)
   if [ -d "$cache" ]; then cp -a "$cache/." "$installs/"; fi
   chown -R ci:ci "$(dirname "$(dirname "$installs")")"
   as-ci scripts/install-pinned-opencode.sh
-  rm -rf "$cache" && mkdir -p "$cache"
-  cp -a "$installs/opencode-1" "$installs/opencode-2" "$cache/"
+  # Only a build saves them (its cache, the shards' artifact).
+  case $part in
+  build | all)
+    rm -rf "$cache" && mkdir -p "$cache"
+    cp -a "$installs/opencode-1" "$installs/opencode-2" "$cache/"
+    ;;
+  esac
 
   lane1='binary(/^e2e_/) | (package(dot-agent-deck) & test(/(^|::)e2e_only[a-z0-9_]*::/))'
   version='test(=version_001_injected_build_env_reaches_the_binary)'
@@ -115,6 +134,26 @@ main)
       cargo nextest run --workspace --features e2e --retries 1 "$@"
   }
 
+  case $part in
+  build)
+    # The test binaries in a nextest archive, which the shards run without
+    # cargo: their workspace then needs no target/ (10 GB, most of what it
+    # moved between jobs), as upstream's RWX e2e-build did.
+    as-ci cargo nextest archive --workspace --features e2e --archive-file e2e.tar.zst
+    du -sh e2e.tar.zst target 2>/dev/null
+    exit 0
+    ;;
+  1 | 2 | 3 | 4 | version)
+    # Extracted into the workspace, so target/ lands where the tests'
+    # compile-time paths (`env!("CARGO_BIN_EXE_dot-agent-deck")`) point:
+    # every runner clones into the same /builds/project.
+    PIPEMESH_E2E_STAGE=mount DAD_EXPORT_ROOT_BASE="$base" DAD_EXPORT_ROOT_CWD="$PWD" \
+      unshare --mount --propagation private -- "$script" \
+      scripts/e2e-shard.sh "$part" cargo nextest run --archive-file "${E2E_ARCHIVE:-e2e.tar.zst}" \
+      --workspace-remap . --extract-to . --extract-overwrite --retries 1
+    exit 0
+    ;;
+  esac
   as-ci cargo nextest run --workspace --features e2e --no-run
   run -E "($lane1) & not $version"
   # Alone, so its nested build may use every core (scripts/e2e-shard.sh).
