@@ -746,6 +746,7 @@ jobs:
       }
       down 1; down 4; down 8; down 16; down 1
       echo "[probe] the store's sha256 is the downloads': $([ "$store" = "$want" ] && echo yes || echo NO)"
+      size=$(stat -c %s "$f")
       base="$PIPEMESH_ARTIFACTS_URL/upload-url?key=probe&filename=probe.tar.zst&size=$size"
       # One PUT, as the bootstrap sends an archive under 5 GB.
       pipemesh_upload_url "$f" "$base" /tmp/a1 || { echo "[probe] upload-url: $PIPEMESH_HTTP $(cat /tmp/a1)"; exit 1; }
