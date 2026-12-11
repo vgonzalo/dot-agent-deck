@@ -545,7 +545,11 @@ jobs:
       - cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name' | sed 's/^/-p /' | xargs cargo clean -q || true
       - rm -rf .cache-target/*/incremental .cache-target/*/*/incremental
       - unset CARGO_TARGET_DIR
-      - du -sh target .cache-target .cargo-home 2>/dev/null || true
+      # The npm cache of the OpenCode installs (Pipemesh keeps a workspace's
+      # npm cache under .pipemesh-home/): the shards start from the installs
+      # themselves, so it would only add about 650 MB to the workspace.
+      - rm -rf .pipemesh-home/npm
+      - du -sh target .cache-target .cargo-home .opencode-cache .pipemesh-home 2>/dev/null || true
 
   # One shard each, a medium VM (8 vCPU) with one test per CPU.
   e2e_1:
