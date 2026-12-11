@@ -723,10 +723,14 @@ jobs:
       ms() { date +%s%3N; }
       f=/tmp/probe.bin
       cp "$E2E_ARCHIVE" "$f"; cp "$E2E_ARCHIVE" probe.bin
-      size=$(stat -c %s "$f")
-      want=$(sha256sum < "$f" | cut -d' ' -f1)
-      echo "[probe] archive: $size bytes, $(nproc) cpus; disk: $(df -h /tmp | tail -1)"
       url=$(awk -F'\t' '$1=="E2E_ARCHIVE"{print $5}' "$PIPEMESH_TMP/inputs.tsv")
+      # The stored archive's size, from a one-byte range's Content-Range.
+      size=$(curl -sS -r 0-0 -D - -o /dev/null "$url" | tr -d '\r' | awk -F/ 'tolower($0) ~ /^content-range/ {print $2}')
+      store=$(awk -F'\t' '$1=="E2E_ARCHIVE"{print $10}' "$PIPEMESH_TMP/inputs.tsv")
+      echo "[probe] the store's sha256 (inputs, column 10): $store"
+      # What the store holds: the first one-connection download's sha256.
+      want=""
+      echo "[probe] archive: $size bytes, $(nproc) cpus; disk: $(df -h /tmp | tail -1)"
       down() {
         n=$1; chunk=$(( (size + n - 1) / n )); t0=$(ms); i=0
         while [ "$i" -lt "$n" ]; do
@@ -737,9 +741,11 @@ jobs:
         wait; t1=$(ms)
         got=$(i=0; while [ "$i" -lt "$n" ]; do cat "/tmp/d.$i"; i=$((i + 1)); done | sha256sum | cut -d' ' -f1)
         rm -f /tmp/d.*
-        echo "[probe] download, $n connection(s): $((t1 - t0)) ms, $(( size / 1048576 * 1000 / (t1 - t0 + 1) )) MiB/s, sha256 $([ "$got" = "$want" ] && echo ok || echo WRONG)"
+        [ -n "$want" ] || want=$got
+        echo "[probe] download, $n connection(s): $((t1 - t0)) ms, $(( size / 1048576 * 1000 / (t1 - t0 + 1) )) MiB/s, sha256 $([ "$got" = "$want" ] && echo ok || echo WRONG) ($got)"
       }
       down 1; down 4; down 8; down 16; down 1
+      echo "[probe] the store's sha256 is the downloads': $([ "$store" = "$want" ] && echo yes || echo NO)"
       base="$PIPEMESH_ARTIFACTS_URL/upload-url?key=probe&filename=probe.tar.zst&size=$size"
       # One PUT, as the bootstrap sends an archive under 5 GB.
       pipemesh_upload_url "$f" "$base" /tmp/a1 || { echo "[probe] upload-url: $PIPEMESH_HTTP $(cat /tmp/a1)"; exit 1; }
