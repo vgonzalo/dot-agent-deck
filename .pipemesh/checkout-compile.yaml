@@ -3,7 +3,8 @@
 # set (checkout-release.yaml, repeated here; a checkout is one list), plus
 # the integration tests and their fixtures, pi-extension/test (the lib's
 # tests include its cases), the desktop front-end files the desktop crate
-# include_str!s, and clippy's config. Plain data: no type:.
+# include_str!s, the docs page assets xtask-site include_str!s
+# (site/docs-html), and clippy's config. Plain data: no type:.
 - Cargo.toml
 - Cargo.lock
 - .cargo
@@ -25,4 +26,5 @@
 - vendor
 - docs/**/*.md
 - docs/published.toml
+- site/docs-html
 - clippy.toml

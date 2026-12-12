@@ -366,9 +366,8 @@ jobs:
       devbox run -- bash scripts/devbox-smoke.sh
 
   # desktop/, the shared fixtures its tests import (tests/fixtures), and
-  # the three files its vitest suite reads to stay in step with the Rust
-  # side and the docs (interruptedWork.test.ts, tuiStatusWords.ts,
-  # VoicePanel.test.tsx).
+  # the files its vitest suite reads to stay in step with the Rust side and
+  # the docs (each test's readFileSync or import of a path outside desktop/).
   desktop_web:
     job_type: build
     stage: desktop
@@ -379,7 +378,11 @@ jobs:
     checkout:
       - desktop
       - tests/fixtures
+      - src/agent_registry.rs
+      - src/daemon_stop.rs
+      - src/fleet_view_store.rs
       - src/interrupted_work.rs
+      - src/remote_setup.rs
       - src/ui.rs
       - docs/desktop/voice.md
     cache: !include .pipemesh/pnpm-cache.yaml
