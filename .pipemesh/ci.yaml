@@ -544,9 +544,6 @@ jobs:
       archive: e2e.tar.zst
       opencode: .opencode-cache
       build_env: .dad-build-env
-    after_script:
-      - rm -rf target
-      - du -sh e2e.tar.zst .cargo-home .opencode-cache 2>/dev/null || true
 
   # One shard each, a medium VM (8 vCPU) with one test per CPU.
   e2e_1:
