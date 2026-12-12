@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Runs a command the way GitHub's runner ran the old CI: as an ordinary
+# user, in a workspace no other account can write to.
+#
+# Pipemesh jobs run as root, in a workspace under /builds, a directory
+# every account can write to. dot-agent-deck's tests check both: its
+# permission tests make a path unreadable and expect an error (root reads
+# it anyway), and it refuses to write a binary below a world-writable
+# directory into an agent's hook config ("`/builds` is writable by every
+# account").
+#
+# The runner also creates the workspace and everything in it with umask
+# 0000, so the workspace itself is world-writable too.
+#
+# So: take write access for group and others off every directory above
+# the workspace and off everything in it, hand the workspace (and the
+# restored caches in it) to the `ci` user, and run the command as `ci`
+# with GitHub's umask (022), keeping the job's environment.
+set -euo pipefail
+dir=$PWD
+while [ "$dir" != / ]; do
+  dir=$(dirname "$dir")
+  [ "$dir" = / ] || chmod go-w "$dir"
+done
+chmod -R go-w "$PWD"
+chown -R ci:ci "$PWD"
+umask 022
+exec setpriv --reuid=ci --regid=ci --init-groups \
+  env HOME=/home/ci USER=ci LOGNAME=ci SHELL=/bin/bash "$@"

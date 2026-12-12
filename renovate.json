@@ -55,12 +55,20 @@
     },
     {
       "customType": "regex",
-      "description": "The tauri-driver version the desktop-driver job installs (issue #953), written once as `TAURI_DRIVER_VERSION: <X.Y.Z>` in that job's `env:`. It is not duplicated in devbox.json — CI installs it with `cargo install --locked` from crates.io and devbox carries no copy — so scripts/check-pin-lockstep.sh has no second site to compare it with; `desktop/scripts/driver-test.sh` reads this same line for a local run rather than restating the number, which is what keeps local and CI on one driver. No automerge rule matches it, so a bump waits for a human, which is right for the component that decides whether the flake-prone tier can even start a session. `semver` versioning, as the workflow cargo-nextest manager above uses (issue #2568): the `crate` datasource's default `cargo` versioning reads a bare X.Y.Z as the requirement `^X.Y.Z`, which every later release in that range already satisfies, so this pin was offered no update at all.",
-      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "description": "The tauri-driver version the desktop_driver job installs (issue #953), written once as `TAURI_DRIVER_VERSION: <X.Y.Z>` in that job's `env:` in .pipemesh/ci.yaml. It is not duplicated in devbox.json — CI installs it with `cargo install --locked` from crates.io and devbox carries no copy — so scripts/check-pin-lockstep.sh has no second site to compare it with; `desktop/scripts/driver-test.sh` reads this same line for a local run rather than restating the number, which is what keeps local and CI on one driver. No automerge rule matches it, so a bump waits for a human, which is right for the component that decides whether the flake-prone tier can even start a session. `semver` versioning, as the workflow cargo-nextest manager above uses (issue #2568): the `crate` datasource's default `cargo` versioning reads a bare X.Y.Z as the requirement `^X.Y.Z`, which every later release in that range already satisfies, so this pin was offered no update at all.",
+      "managerFilePatterns": ["/^\\.pipemesh/ci\\.yaml$/"],
       "matchStrings": ["TAURI_DRIVER_VERSION:\\s*(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
       "datasourceTemplate": "crate",
       "depNameTemplate": "tauri-driver",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "The devbox CLI release the Pipemesh `devbox` job installs (`DEVBOX_USE_VERSION: <X.Y.Z>` in .pipemesh/ci.yaml), together with the SHA-256 that job checks the release tarball against, so one PR moves both. `github-release-attachments`, not `github-releases`, because only it updates a `currentDigest`: it reads the digest from the release's `checksums.txt`. The one matchString spans from the `DEVBOX_USE_VERSION:` line to the `sha256sum -c` line for `/tmp/devbox.tar.gz`.",
+      "managerFilePatterns": ["/^\\.pipemesh/ci\\.yaml$/"],
+      "matchStrings": ["DEVBOX_USE_VERSION:\\s*(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n[\\s\\S]*?echo \"(?<currentDigest>[0-9a-f]{64})  /tmp/devbox\\.tar\\.gz\" \\| sha256sum -c -"],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "jetify-com/devbox"
     },
     {
       "customType": "regex",

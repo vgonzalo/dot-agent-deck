@@ -1,0 +1,7 @@
+# Lines run before every Rust job's script (plain data: no type:).
+# CARGO_HOME moves into the workspace so cargo-cache.yaml can keep the
+# registry; the toolchain itself stays in the image (RUSTUP_HOME), and the
+# image's /usr/local/cargo/bin (cargo-nextest) stays on PATH.
+- export CARGO_HOME="$PWD/.cargo-home"
+- export PATH="$CARGO_HOME/bin:/usr/local/cargo/bin:$PATH"
+- export CARGO_INCREMENTAL=0

@@ -14,7 +14,7 @@
 # harness:
 #
 #   * tauri-driver: `DAD_DRIVER_TAURI_DRIVER`, else PATH. Its version is pinned
-#     ONCE, as `TAURI_DRIVER_VERSION:` in .github/workflows/ci.yml (the line
+#     ONCE, as `TAURI_DRIVER_VERSION:` in .pipemesh/ci.yaml (the line
 #     renovate.json's tauri-driver manager bumps), and this script reads it from
 #     there rather than restating it, so a local run and CI cannot silently
 #     disagree about which driver ran.
@@ -49,9 +49,9 @@ if [ "${1:-}" = "--no-build" ]; then
 fi
 
 pin=$(sed -nE 's/^[[:space:]]*TAURI_DRIVER_VERSION:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' \
-  "$REPO_ROOT/.github/workflows/ci.yml" | head -n 1)
+  "$REPO_ROOT/.pipemesh/ci.yaml" | head -n 1)
 if [ -z "$pin" ]; then
-  echo "driver-test: no TAURI_DRIVER_VERSION pin found in .github/workflows/ci.yml" >&2
+  echo "driver-test: no TAURI_DRIVER_VERSION pin found in .pipemesh/ci.yaml" >&2
   exit 1
 fi
 

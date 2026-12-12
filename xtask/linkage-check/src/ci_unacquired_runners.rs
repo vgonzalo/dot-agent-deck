@@ -216,14 +216,14 @@ fn ci_unacquired_002_a_real_failure_beside_them_is_other() {
         unacquired(2, "build-macos-clippy"),
         job(
             3,
-            "e2e (2)",
+            "build-macos-tests (2)",
             "completed",
             Some("failure"),
             "GitHub Actions 1",
         ),
         job(
             4,
-            "e2e-deterministic",
+            "build-macos",
             "completed",
             Some("failure"),
             "GitHub Actions 2",
@@ -232,7 +232,7 @@ fn ci_unacquired_002_a_real_failure_beside_them_is_other() {
     .annotations(2, &[("", NOT_ACQUIRED)]);
     let out = fake.run(&["123", "1"]);
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(stdout(&out), "OTHER e2e (2)=failure");
+    assert_eq!(stdout(&out), "OTHER build-macos-tests (2)=failure");
 }
 
 #[test]

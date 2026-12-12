@@ -1,0 +1,698 @@
+# yaml-language-server: $schema=https://pipemesh.io/api/meta/pipemesh-body.schema.json
+#
+# The Linux CI suite, ported from .github/workflows/ci.yml. One body serves
+# the `checks` workflow (every pull request) and the pipeline's `ci` job
+# (every commit on main, which replaces ci.yml's post-merge run).
+#
+# Where each ci.yml job went:
+#   fmt, clippy, build-release, release-lib, windows-cross-check, security,
+#   nix, devbox, desktop-web, desktop-browser, desktop-driver
+#     -> Pipemesh jobs below, on amd64 runners, in the ci_image toolchain image
+#   test -> `test` (root and desktop crates), `xtask` (the xtask crates and
+#     `cargo xtask linkage-check`, which build-release ran), `pi_extension`
+#   e2e-build, e2e, e2e-deterministic -> `e2e_build` and its five shards
+#   cross-version -> `cross_version` (pipemesh-cross-version.yml on Actions)
+#   aarch64-crossbuild-check.yml -> `aarch64_crossbuild` (same file, dispatched)
+#   changes -> each job's checkout: decides when it runs again
+#   build -> this body's verdict (the `ci` job / the `checks` run)
+#   build-macos*, build-windows, notify-main-red -> stay in ci.yml
+#
+# Checkouts. Every build job lists what it reads, so a commit that touches
+# none of it reuses the job's last pass (`skip: built`) instead of running.
+# The Rust jobs share three tiers, each a superset of the one before:
+# checkout-release.yaml (building the root crate: flake.nix's own source
+# list), checkout-compile.yaml (the whole workspace with every target) and
+# checkout-test.yaml (plus what the tests open at run time). The checkout
+# is enforced: a file a job reads but does not list is not there, and the
+# job fails on it — extend the tier, never fall back to `true`.
+#
+# Caches. Each Rust job has its own cache, keyed on Cargo.lock and the
+# toolchain image's Dockerfile, holding the Cargo registry and its target/
+# with the workspace's own crates cleaned out (rust-trim.yaml), so a run
+# compiles only this repository's crates. A save over Pipemesh's 2 GiB
+# entry cap is refused with a warning, never a failure. Pull requests save
+# into their own namespace, promoted when they merge.
+#
+# Every job runs on a Lambda MicroVM runner (microvm-amd64-*), one VM per
+# job: the image is amd64, like GitHub's ubuntu-latest that the old CI ran
+# on. The jobs that compile or run the suites take `large` (16 vCPU / 32 GB,
+# the whole VM); the short ones `medium` (8 / 16) or `small` (4 / 8).
+type: workflow
+stages:
+  - image
+  - rust
+  - desktop
+  - vm
+jobs:
+  # The toolchain image (.pipemesh/ci-image/Dockerfile). Rebuilt only when
+  # that directory changes; a PR that changes it builds its own copy.
+  ci_image:
+    job_type: build
+    stage: image
+    runner: microvm-amd64-large
+    checkout:
+      - .pipemesh/ci-image
+    script: echo "building the CI toolchain image from .pipemesh/ci-image"
+    produces:
+      ci_image:
+        type: oci
+        build: .pipemesh/ci-image
+
+  # rustfmt reads the Rust sources and the manifests that name them.
+  fmt:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-small
+    checkout:
+      - "**/*.rs"
+      - "**/Cargo.toml"
+      - Cargo.lock
+      - .cargo
+    script: cargo fmt --check
+
+  clippy:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-large
+    checkout: !include .pipemesh/checkout-compile.yaml
+    cache:
+      key: clippy-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - clippy-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    before_script: !include .pipemesh/rust-env.yaml
+    script: cargo clippy --workspace --all-targets --features e2e,e2e-live -- -D warnings
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  build_release:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-large
+    checkout: !include .pipemesh/checkout-release.yaml
+    cache:
+      key: release-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - release-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      CARGO_TRIM_ARGS: --release
+    before_script: !include .pipemesh/rust-env.yaml
+    script: cargo build --release
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # The root and desktop crates' tests. The xtask crates are the `xtask`
+  # job's, because their tests read the whole repository.
+  test:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-large
+    checkout: !include .pipemesh/checkout-test.yaml
+    cache:
+      key: test-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - test-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      # Assigned, then exported: `export X="$(…)"` succeeds even when the
+      # lookup fails, and the job would go on with no version.
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      # As an ordinary user in a workspace only it can write, as GitHub's
+      # runner was: the permission tests need a user root's bypass doesn't
+      # cover, and the hook tests refuse a binary under world-writable
+      # /builds (as-ci, in the toolchain image).
+      # The umask-flip test needs unshare(CLONE_FS), which a container's
+      # seccomp filter refuses (the code calls it best effort); GitHub's
+      # VMs have no filter. The line below shows the filter in the log.
+      grep Seccomp: /proc/self/status
+      # SO_PEERPIDFD on a MicroVM's 6.1 kernel (scripts/pipemesh-peerpidfd.c).
+      scripts/pipemesh-peerpidfd.sh
+      as-ci cargo nextest run --workspace \
+        --exclude xtask-cross-version --exclude xtask-docs --exclude xtask-linkage-check \
+        --exclude xtask-screenshots --exclude xtask-site --exclude spec \
+        -E 'not test(=platform::fsperm::unix::tests::a_socket_umask_flip_does_not_reach_another_threads_directories)'
+      as-ci cargo test --locked --manifest-path vendor/crossterm/Cargo.toml --lib event::source::unix::mio::tests
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # The repository's consistency gates: the xtask crates' tests check
+  # workflows, renovate.json, the docs and CLAUDE.md against each other,
+  # and `cargo xtask linkage-check` checks the catalog against the tests.
+  # They read the whole repository by design, so they run on every commit;
+  # the crates are small, and the cache keeps their dependencies. A task,
+  # not a build: linkage-check runs git on the repository (ls-files,
+  # rev-parse), and only a task's workspace has .git (DESIGN-V156).
+  xtask:
+    job_type: task
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout: true
+    cache:
+      key: xtask-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - xtask-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      DAD_REQUIRE_GO_TASK: "1"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      cargo nextest run \
+        -p xtask-cross-version -p xtask-docs -p xtask-linkage-check \
+        -p xtask-screenshots -p xtask-site -p spec
+      cargo xtask linkage-check
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # The pi extension's typecheck (was the first steps of ci.yml's `test`).
+  pi_extension:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-small
+    checkout:
+      - pi-extension
+    cache:
+      key: pi-npm-${checksum:pi-extension/package-lock.json}
+      restore_keys:
+        - pi-npm-
+      paths:
+        - .npm
+    script: |
+      cd pi-extension
+      npm ci --ignore-scripts --cache "$PIPEMESH_WORKSPACE/.npm"
+      npm run typecheck
+
+  release_lib:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-large
+    timeout_seconds: 2700
+    checkout: !include .pipemesh/checkout-test.yaml
+    cache:
+      key: release-lib-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - release-lib-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      CARGO_TRIM_ARGS: --release
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      # Assigned, then exported: `export X="$(…)"` succeeds even when the
+      # lookup fails, and the job would go on with no version.
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      # SO_PEERPIDFD on a MicroVM's 6.1 kernel (scripts/pipemesh-peerpidfd.c).
+      scripts/pipemesh-peerpidfd.sh
+      # As an ordinary user, without the umask-flip test; see `test`.
+      as-ci scripts/test-release-lib.sh \
+        -E 'not test(=platform::fsperm::unix::tests::a_socket_umask_flip_does_not_reach_another_threads_directories)'
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  windows_cross_check:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-large
+    checkout: !include .pipemesh/checkout-compile.yaml
+    cache:
+      key: windows-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - windows-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - target
+    env:
+      CARGO_TRIM_ARGS: --target x86_64-pc-windows-msvc
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      # The pinned toolchain's directory, read from rustup (the script's
+      # default names stable-*).
+      WINDOWS_CROSS_CHECK_TOOLCHAIN="$(rustup show home)/toolchains/$(rustup show active-toolchain | cut -d' ' -f1)"
+      export WINDOWS_CROSS_CHECK_TOOLCHAIN
+      echo "toolchain: $WINDOWS_CROSS_CHECK_TOOLCHAIN"
+      scripts/windows-cross-check.sh
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # A task, not a build: `cargo audit` reads the RustSec advisory database,
+  # which changes without a commit here, so it runs on every revision. It
+  # reads the lockfile and the vendored crates' manifests, and `cargo
+  # install` links with the host linker and runs the rustc wrapper
+  # .cargo/config.toml names.
+  security:
+    job_type: task
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-small
+    checkout:
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+      - scripts/rustc-gate.sh
+      - vendor
+      - scripts/audit-vendored-upstream.sh
+    cache:
+      key: security-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - security-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+    before_script: !include .pipemesh/rust-env.yaml
+    # cargo-audit comes from the image (.pipemesh/ci-image/Dockerfile).
+    script: |
+      cargo audit
+      scripts/audit-vendored-upstream.sh
+
+  # Checks out everything: Nix evaluates this repository as a git flake,
+  # and a sparse working tree would leave tracked files it reads missing.
+  nix:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    # What the check builds here (crate sources, the dependency build, the
+    # binary), as a binary cache the next run substitutes from
+    # (.pipemesh/nix-cache-save.sh). The binary depends on the sources; the
+    # rest on Cargo.lock and flake.lock.
+    cache:
+      key: nix-${checksum:flake.lock}-${checksum:Cargo.lock}
+      restore_keys:
+        - nix-
+      paths:
+        - .nix-cache
+    before_script: !include .pipemesh/nix-install.yaml
+    script: |
+      nix flake check -L --all-systems
+      .pipemesh/nix-cache-save.sh
+
+  # check-pin-lockstep.sh compares devbox.json's pins with the workflows';
+  # `devbox run` installs devbox.json from devbox.lock, with the two local
+  # flakes it names (gcloud/, tauri-deps/); the smoke script runs
+  # devbox-check-gtk.sh beside it.
+  devbox:
+    job_type: build
+    stage: rust
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout:
+      - devbox.json
+      - devbox.lock
+      - gcloud
+      - tauri-deps
+      - .github/workflows
+      - scripts/check-pin-lockstep.sh
+      - scripts/devbox-smoke.sh
+      - scripts/devbox-check-gtk.sh
+    # The devbox release, with its SHA-256: renovate.json's jetify-com/devbox
+    # manager moves both pins in one PR. Pinned, not get.jetify.com's latest,
+    # because the job is reused until its checked-out files change: a new
+    # devbox release must arrive as a change here, not unseen.
+    env:
+      DEVBOX_USE_VERSION: 0.23.0
+    before_script: !include .pipemesh/nix-install.yaml
+    script: |
+      scripts/check-pin-lockstep.sh
+      curl -fsSL --retry 5 --retry-all-errors --retry-max-time 120 -o /tmp/devbox.tar.gz \
+        "https://github.com/jetify-com/devbox/releases/download/${DEVBOX_USE_VERSION}/devbox_${DEVBOX_USE_VERSION}_linux_amd64.tar.gz"
+      echo "c6a853f6b7b4bb3d575299528459a534d5a70fa5ff84210c39dfc1899c32a108  /tmp/devbox.tar.gz" | sha256sum -c -
+      tar -xzf /tmp/devbox.tar.gz -C /usr/local/bin devbox
+      devbox run -- bash scripts/devbox-smoke.sh
+
+  # desktop/, the shared fixtures its tests import (tests/fixtures), and
+  # the three files its vitest suite reads to stay in step with the Rust
+  # side and the docs (interruptedWork.test.ts, tuiStatusWords.ts,
+  # VoicePanel.test.tsx).
+  desktop_web:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout:
+      - desktop
+      - tests/fixtures
+      - src/interrupted_work.rs
+      - src/ui.rs
+      - docs/desktop/voice.md
+    cache: !include .pipemesh/pnpm-cache.yaml
+    script: |
+      export pnpm_config_store_dir="$PWD/.pnpm-store"
+      cd desktop
+      pnpm install --frozen-lockfile
+      pnpm test
+      # tsc --noEmit + vite build: the type gate and the bundle gate.
+      pnpm build
+      # Issue #953: the driver seam must not leak into a normal bundle.
+      ! grep -rl __dadDriver dist/
+
+  # Issues #823/#836: the production bundle in real engines (Chromium and
+  # WebKit). Advisory in ci.yml's branch protection; here it is part of the
+  # verdict.
+  desktop_browser:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-large
+    timeout_seconds: 2700
+    checkout:
+      - desktop
+      - tests/fixtures
+    cache: !include .pipemesh/pnpm-cache.yaml
+    script: |
+      export pnpm_config_store_dir="$PWD/.pnpm-store"
+      cd desktop
+      pnpm install --frozen-lockfile
+      # Browser revisions are pinned by the lockfile's @playwright/test;
+      # --with-deps apt-installs WebKit's GTK4/GStreamer runtime.
+      pnpm exec playwright install --with-deps chromium webkit
+      pnpm test:browser:types
+      pnpm test:browser
+
+  # Issue #953: the Tauri app driven through WebKitWebDriver under Xvfb.
+  # Reads the root crate's build inputs (checkout-release.yaml's list,
+  # repeated), the whole desktop app and the fixtures its tests import.
+  desktop_driver:
+    job_type: build
+    stage: desktop
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    timeout_seconds: 2700
+    checkout:
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+      - scripts/rustc-gate.sh
+      - scripts/latest-release-version.sh
+      - build.rs
+      - build_version_resolve.rs
+      - src
+      - assets
+      - pi-extension/src
+      - examples
+      - xtask
+      - tests/common
+      - tests/fixtures
+      - desktop
+      - vendor
+      - docs/**/*.md
+      - docs/published.toml
+    cache:
+      key: driver-${checksum:Cargo.lock}-${checksum:desktop/pnpm-lock.yaml}-${checksum:.pipemesh/ci-image/Dockerfile}
+      restore_keys:
+        - driver-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - .cargo-home/bin
+        - target
+        - .pnpm-store
+    env:
+      TAURI_DRIVER_VERSION: 2.2.0
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      # Assigned, then exported: `export X="$(…)"` succeeds even when the
+      # lookup fails, and the job would go on with no version.
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      export DAD_VERSION
+      export pnpm_config_store_dir="$PWD/.pnpm-store"
+      # Everything as an ordinary user (see `test`): the driver tests open a
+      # shell in the app and wait for its prompt, which root's isn't.
+      as-ci bash -euo pipefail <<'EOS'
+      # Pinned, so a cached .cargo-home/bin copy is the same binary.
+      command -v tauri-driver >/dev/null || cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"
+      cargo build --locked --bin dot-agent-deck
+      cd desktop
+      pnpm install --frozen-lockfile
+      pnpm test:driver:types
+      VITE_DAD_DRIVER_SEAM=1 pnpm tauri build --debug --no-bundle
+      DAD_DRIVER_NATIVE_DRIVER=/usr/bin/WebKitWebDriver \
+        xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96" pnpm test:driver
+      EOS
+    after_script: !include .pipemesh/rust-trim.yaml
+
+  # The e2e tier (lane 1). It needs no VM. It needs `/` on a filesystem the composer probe's
+  # export rule accepts (ext2/3/4, XFS, Btrfs, tmpfs); a container's `/` is
+  # overlayfs. scripts/pipemesh-e2e.sh builds such a root in a private mount
+  # namespace and chroots into it, as root from the start: a MicroVM job has
+  # no_new_privs set, so sudo can't gain root. That needs CAP_SYS_ADMIN and
+  # CAP_SYS_CHROOT, which the MicroVM runners' jobs have (the runner gives
+  # every job its Docker daemon and privileges).
+  #
+  # Split as upstream splits it: e2e_build archives the e2e test binaries
+  # (`cargo nextest archive`, e2e.tar.zst) and installs the pinned OpenCode,
+  # and five shards consume the archive, the installs and the build's
+  # identity (.dad-build-env), check out the sources themselves and run
+  # scripts/e2e-shard.sh's selection from the archive, lane 1 in four `count`
+  # partitions plus the version test alone.
+  #
+  # Artifacts, not `workspace: e2e_build`: the shards need three files and
+  # folders, not the build's folder, and a workspace moved all of it
+  # (2.9-3.6 GB, 3 min to save and 1.5-2 to land, runs 51-53).
+  #
+  # target/ stays out of the cache: a warm target/ made the build no faster
+  # (3m00 against 3m28 cold, runs 51-52).
+  e2e_build:
+    job_type: build
+    stage: vm
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-large
+    timeout_seconds: 3600
+    checkout: !include .pipemesh/checkout-test.yaml
+    cache:
+      key: e2e-build-v2-${checksum:Cargo.lock}-${checksum:.pipemesh/ci-image/Dockerfile}-${checksum:scripts/opencode-pins/v1/package-lock.json}-${checksum:scripts/opencode-pins/v2/package-lock.json}
+      restore_keys:
+        - e2e-build-v2-
+      paths:
+        - .cargo-home/registry
+        - .cargo-home/git
+        - .opencode-cache
+    env:
+      # No debug info: with the `test` job's line tables (to share its
+      # compiled dependencies) the build was no faster from its cache (2m26s
+      # against 2m17s cold), target/debug reached 30 GB and the job's memory
+      # 43 of 52 GiB (run 22). The shards set it too, so cargo finds the
+      # build fresh.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      # The build's identity, for the shards (its build_env artifact):
+      # cargo rebuilds when DAD_VERSION or DAD_BUILD_ID differ (build.rs),
+      # and without .git build.rs can't make the `-g<sha>` part itself
+      # (e2e_hook_delivery's delivery_009 needs it).
+      DAD_VERSION="$(scripts/latest-release-version.sh https://github.com/vgonzalo/dot-agent-deck.git)"
+      DAD_BUILD_ID="$DAD_VERSION-g${CI_COMMIT_SHA:0:16}"
+      printf 'export DAD_VERSION=%q DAD_BUILD_ID=%q\n' "$DAD_VERSION" "$DAD_BUILD_ID" > .dad-build-env
+      . ./.dad-build-env
+      PIPEMESH_E2E_PART=build scripts/pipemesh-e2e.sh
+    produces:
+      archive: e2e.tar.zst
+      opencode: .opencode-cache
+      build_env: .dad-build-env
+
+  # One shard each, a medium VM (8 vCPU) with one test per CPU.
+  e2e_1:
+    job_type: build
+    stage: vm
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=1 scripts/pipemesh-e2e.sh
+
+  e2e_2:
+    job_type: build
+    stage: vm
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=2 scripts/pipemesh-e2e.sh
+
+  e2e_3:
+    job_type: build
+    stage: vm
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=3 scripts/pipemesh-e2e.sh
+
+  e2e_4:
+    job_type: build
+    stage: vm
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=4 scripts/pipemesh-e2e.sh
+
+  e2e_version:
+    job_type: build
+    stage: vm
+    consumes:
+      TOOLCHAIN_IMAGE: ci_image/ci_image
+      E2E_ARCHIVE: e2e_build/archive
+      OPENCODE: e2e_build/opencode
+      DAD_BUILD_ENV: e2e_build/build_env
+    image: !env TOOLCHAIN_IMAGE
+    runner: microvm-amd64-medium
+    checkout: !include .pipemesh/checkout-test.yaml
+    timeout_seconds: 1800
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DAD_E2E_REQUIRE_PINNED_OPENCODE: "1"
+      NEXTEST_TEST_THREADS: "8"
+    before_script: !include .pipemesh/rust-env.yaml
+    script: |
+      . "$DAD_BUILD_ENV"
+      ln -sfn "$OPENCODE" .opencode-cache
+      scripts/pipemesh-peerpidfd.sh
+      PIPEMESH_E2E_PART=version scripts/pipemesh-e2e.sh
+
+  # Needs a VM (bubblewrap + a host sysctl). Runs only when a file the
+  # binary is built from changed: the list scripts/ci-changes.sh calls
+  # `binary`. The list is the trigger, not the workspace.
+  cross_version:
+    job_type: build
+    stage: vm
+    checkout:
+      - src
+      - build.rs
+      - build_version_resolve.rs
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+      - scripts/rustc-gate.sh
+      - vendor
+      - xtask/cross-version
+    github_actions: pipemesh-cross-version.yml
+
+  # Mirrors release.yml's aarch64 leg on GitHub's runner, as before. Runs
+  # only when a build input of that leg changed (the old paths: filter).
+  aarch64_crossbuild:
+    job_type: build
+    stage: vm
+    checkout:
+      - Cargo.toml
+      - Cargo.lock
+      - vendor
+      - .cargo
+      - scripts/link-gate.sh
+      - scripts/build-gate.sh
+      - scripts/rustc-gate.sh
+    github_actions: aarch64-crossbuild-check.yml

@@ -50,9 +50,10 @@
 set -euo pipefail
 
 # The aggregate jobs in ci.yml: each one only reads `needs` and fails when one
-# of them did not pass. Keep in step with ci.yml. `build-windows` is not one:
+# of them did not pass. Keep in step with ci.yml (`build` and `e2e-deterministic`
+# left it when the Linux jobs moved to Pipemesh). `build-windows` is not one:
 # it is `if: false` today (so it reports skipped), but it builds and tests.
-AGGREGATES='["build","build-macos","e2e-deterministic"]'
+AGGREGATES='["build-macos"]'
 
 # GitHub's annotation on a job it gave up queueing.
 NOT_ACQUIRED='was not acquired by Runner'

@@ -1,0 +1,24 @@
+# What building the root crate reads: flake.nix's `src` fileset (the
+# project's own list for `cargo build --release -p dot-agent-deck`), plus
+# the linker and rustc wrapper scripts .cargo/config.toml names. Plain
+# data: no type:.
+# Used as a job's checkout:, so a commit that changes none of these reuses
+# the job instead of rebuilding.
+- Cargo.toml
+- Cargo.lock
+- .cargo
+- scripts/link-gate.sh
+- scripts/build-gate.sh
+- scripts/rustc-gate.sh
+- build.rs
+- build_version_resolve.rs
+- src
+- assets
+- pi-extension/src
+- examples
+- xtask
+- tests/common
+- desktop/src-tauri
+- vendor
+- docs/**/*.md
+- docs/published.toml
