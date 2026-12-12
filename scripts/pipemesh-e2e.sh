@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the e2e suite on a Pipemesh runner: the e2e job in
 # .pipemesh/ci.yaml, and by hand on such a runner to debug it.
+# (2026-12-11: a run to measure release_lib, test and e2e_build on medium runners; not to merge.)
 #
 #   scripts/pipemesh-e2e.sh
 #
